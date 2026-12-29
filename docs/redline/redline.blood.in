@@ -1,5 +1,5 @@
 /// A projected silicon package wakes up on the first downbeat. All product plates
-/// are offscreen renders of bhwinfo reading a simulated workstation.
+/// are offscreen renders of BWinfo reading a simulated workstation.
 namespace bloodshot.redline
 
 priv const BLACK: ui.Color = ui.Color.srgb(10u8, 10u8, 13u8, 1.0)
@@ -136,7 +136,7 @@ priv fn headline(mut v: ui.View<bloodshot.PreviewMsg>, mut st:bloodshot.Stage, t
     mark(mut st,49.0,142.0,t)
     strip(mut st,44.0,44.0,330.0,24.0,0.0,BLACK)
     word(mut v,mut st,"badge",if closing {"WINDOWS X64   /   LINUX"} else {"HARDWARE MONITOR   /   BUILT IN BLOOD"},50.0,48.0,12.5,PEACH)
-    word(mut v,mut st,"name","bhwinfo",42.0,181.0+10.0*(1.0-a),97.0,WHITE)
+    word(mut v,mut st,"name","BWinfo",42.0,181.0+10.0*(1.0-a),97.0,WHITE)
     word(mut v,mut st,"tag",if closing {"github.com/hasnaina955/bhwinfo"} else {"Follow every spike."},50.0,318.0,if closing {16.0} else {26.0},WHITE)
 }
 
@@ -144,7 +144,7 @@ priv fn stage_size(mut v: ui.View<bloodshot.PreviewMsg>, mut st:bloodshot.Stage,
     let a = ease(t*1.22)
     let b = ease((t-0.22)*1.3)
     word(mut v,mut st,"sizek","01    /    WINDOWS X64     +     EXECUTABLE SIZE",48.0,42.0,14.0,RED)
-    word(mut v,mut st,"less","79.19%",39.0,83.0,116.0,WHITE)
+    word(mut v,mut st,"less","76.77%",39.0,83.0,116.0,WHITE)
     word(mut v,mut st,"sub","smaller",531.0,156.0,39.0,RED)
     for i in 0u64..80u64 {
         let f=i.to_f32()
@@ -153,11 +153,11 @@ priv fn stage_size(mut v: ui.View<bloodshot.PreviewMsg>, mut st:bloodshot.Stage,
         strip(mut st,x,241.0-j,1.0,j,0.0,STEEL)
     }
     strip(mut st,48.0,272.0,858.0*a,24.0,6.0,STEEL)
-    strip(mut st,48.0,365.0,178.53*b,24.0,6.0,RED)
+    strip(mut st,48.0,365.0,199.33*b,24.0,6.0,RED)
     word(mut v,mut st,"them","HWiNFO64   /   8.70",49.0,306.0,16.0,WHITE)
     word(mut v,mut st,"theirsize","12.69 MB",816.0,305.0,16.0,WHITE)
-    word(mut v,mut st,"us","bhwinfo   /   0.0.1",49.0,400.0,16.0,WHITE)
-    word(mut v,mut st,"oursize","2.64 MB",823.0,400.0,16.0,RED)
+    word(mut v,mut st,"us","BWinfo   /   0.1.0",49.0,400.0,16.0,WHITE)
+    word(mut v,mut st,"oursize","2.95 MB",823.0,400.0,16.0,RED)
     word(mut v,mut st,"scope","Portable EXE files only   /   Different feature sets   /   Decimal MB",49.0,470.0,12.0,MUTED)
 }
 
@@ -178,10 +178,10 @@ priv fn stage_speed(mut v: ui.View<bloodshot.PreviewMsg>, mut st:bloodshot.Stage
     let (sn,cs) = std.f32.sin_cos(-2.48+4.98*ease(t*0.92)*(if inverse {0.773} else {0.92}))
     ribbon(mut st,732.0,266.0,732.0+140.0*sn,266.0-140.0*cs,2.25,ink)
     strip(mut st,723.0,257.0,18.0,18.0,0.0,main)
-    word(mut v,mut st,"speedk","02    /    BHWINFO POLLING BENCHMARK",48.0,42.0,14.0,ink)
+    word(mut v,mut st,"speedk","02    /    BWINFO POLLING BENCHMARK",48.0,42.0,14.0,ink)
     word(mut v,mut st,"ratio",if inverse {"77.3%"} else {"4.40×"},36.0,127.0,134.0,main)
     word(mut v,mut st,"meaning",if inverse {"less time per refresh"} else {"faster live refresh"},48.0,297.0,34.0,main)
-    word(mut v,mut st,"what","vs. a full bhwinfo scan",49.0,355.0,21.0,main)
+    word(mut v,mut st,"what","vs. a full BWinfo scan",49.0,355.0,21.0,main)
     word(mut v,mut st,"ms",if inverse {"1.897 → 0.431 ms"} else {"0.431 ms"},if inverse {643.0} else {686.0},380.0,16.0,main)
     word(mut v,mut st,"conditions","Linux VM   /   100 samples   /   Median probe time   /   No UI or startup",49.0,470.0,12.0,main)
 }
@@ -277,7 +277,7 @@ priv fn film(wav: Option<str>) -> bloodshot.Scene<Redline> needs { std.sys.Fs, b
         .None => []
     }
     bloodshot.Scene<Redline> {
-        title:"bhwinfo / Redline"
+        title:"BWinfo / Redline"
         duration_ns:g.beat_ns(56)
         tl:seq.compile_timeline()?
         spec:bloodshot.CanvasSpec { fps:bloodshot.Fps(30u32),..bloodshot.CanvasSpec.hd1080p60() }

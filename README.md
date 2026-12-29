@@ -1,18 +1,52 @@
+[![BWinfo · Follow every spike · Watch the 28-second launch film](docs/redline/cover.jpg)](https://github.com/hasnaina955/bhwinfo/raw/refs/heads/main/docs/redline/Redline.mp4)
+
 # BWinfo
 
-Inspect a machine, watch a workload, and compare hardware across upgrades. BWinfo is a native [Blood](https://blood-lang.org/) application for Linux and Windows. Its CLI, dashboard, Linux probes, parsers, and tests use Blood. A C bridge calls Windows APIs, hosts the optional Win32 sensor panel, and connects to optional GPU libraries.
+[![Build and tests](https://github.com/hasnaina955/bhwinfo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hasnaina955/bhwinfo/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/hasnaina955/bhwinfo?color=dc263d&label=download)](https://github.com/hasnaina955/bhwinfo/releases/latest)
+[![Blood 0.0.26](https://img.shields.io/badge/Blood-0.0.26-dc263d)](https://github.com/anomalyco/blood/releases/tag/v0.0.26)
+[![MIT license](https://img.shields.io/badge/license-MIT-555)](LICENSE)
 
-![Native BWinfo dashboard with data from a simulated workstation](docs/dashboard.png)
+**A native hardware monitor for Windows and Linux, built with [Blood](https://blood-lang.org/).** Watch live sensors, record a workload, then step through the exact moment a temperature or power reading crossed a limit.
 
-*The screenshot uses a simulated workstation. Actual sensor availability depends on your machine.*
+**[Download bwinfo.exe](https://github.com/hasnaina955/bhwinfo/releases/latest/download/bwinfo.exe)** · [Watch Redline · 28 seconds](https://github.com/hasnaina955/bhwinfo/raw/refs/heads/main/docs/redline/Redline.mp4) · [Hardware coverage](docs/coverage.md) · [CLI](#cli) · [Build from source](#building--testing)
 
-[Watch Redline, the 28-second launch film](docs/redline/Redline.mp4) · [Explore the Bloodshot scene and benchmark data](docs/redline/README.md)
+## Get BWinfo 0.1.0
+
+| Download | Best for |
+| --- | --- |
+| [Windows x64 EXE](https://github.com/hasnaina955/bhwinfo/releases/download/v0.1.0/bwinfo.exe) | Open the dashboard directly. The single executable includes the C runtime. |
+| [Windows x64 ZIP](https://github.com/hasnaina955/bhwinfo/releases/download/v0.1.0/bwinfo-0.1.0-windows-x86_64.zip) | Try the recording below, run diagnostics or compare two monitors with the bundled PowerShell tools. |
+| [Linux x86-64 tarball](https://github.com/hasnaina955/bhwinfo/releases/download/v0.1.0/bwinfo-0.1.0-linux-x86_64.tar.gz) | Take inventory and log sensors from the terminal. For the desktop, follow the [Linux build instructions](#linux--wsl2-blood-v0026). |
+
+The Windows build is **unsigned** and targets Windows 10 or 11 on an x86-64-v3 CPU (including AVX2). Check `Get-FileHash .\bwinfo.exe -Algorithm SHA256` against the [release checksums](https://github.com/hasnaina955/bhwinfo/releases/download/v0.1.0/SHA256SUMS.txt) before opening it.
+
+## Replay a temperature spike
+
+Extract the Windows ZIP and open PowerShell in the folder containing `bwinfo.exe`. Start the included 44-sample recording on the Alerts page.
+
+```powershell
+.\bwinfo.exe --replay example.ndjson --tab 5
+```
+
+Watch the GPU junction cross **85 °C twice** and peak at **93 °C**. Press **Space** to pause, **N** to advance one sample, and **R** to rewind. Switch to **Overview** to see how the CPU and RAM behaved at the same moment.
+
+![BWinfo overview with activity graphs and per-core CPU readings from the demo](docs/dashboard.png)
+
+<details>
+<summary>See the sensor table and compact overlay</summary>
+
+![Sensor table with filters, pins and current, minimum, peak and average readings](docs/redline/assets/sensors.png)
+
+<img src="docs/redline/assets/overlay.png" width="480" alt="Compact BWinfo overlay with CPU, GPU, memory and temperature readings">
+
+</details>
+
+The screenshots and [Bloodshot film](docs/redline/README.md) use a simulated workstation. See the [measurements](docs/redline/comparison/README.md) for the Windows executable sizes and the Linux probe benchmark.
 
 ## Windows x64
 
-Download [bwinfo.exe](https://github.com/hasnaina955/bhwinfo/releases/latest/download/bwinfo.exe) or get the ZIP with the demo recording and PowerShell tools from [Releases](https://github.com/hasnaina955/bhwinfo/releases). The binary is unsigned. Check the download against `SHA256SUMS.txt` on the release page.
-
-Formerly known as bhwinfo, BWinfo now ships as `bwinfo.exe` on Windows and `bwinfo` on Linux. Old NDJSON recordings still work.
+BWinfo was previously named bhwinfo. Existing NDJSON recordings still work.
 
 The portable `bwinfo.exe` launches the dashboard on Windows 10 or 11 x64. Run it from an ordinary user account. It uses the Windows Direct3D 12 and DirectWrite libraries. If the graphics host cannot open, BWinfo tries a Win32 sensor panel. Choose the panel directly on older GPUs or remote desktops.
 
@@ -104,6 +138,8 @@ Readings depend on drivers, permissions, and virtualization. A VM or WSL guest m
 
 ## Building & Testing
 
+The CLI, dashboard, Linux probes, parsers and tests are written in Blood. A C bridge calls Windows APIs, hosts the Win32 sensor panel and connects to optional GPU libraries.
+
 `package.blood` declares `ui` and `ui.tokens` as workspace dependencies (not fetched from a registry), so build inside a Blood workspace that includes `anomalyco/blood`'s UI packages alongside `bwinfo/`.
 
 ### Linux / WSL2 (Blood v0.0.26)
@@ -170,6 +206,12 @@ Pushing a `release/**` branch runs the Linux build, the Blood test suite and the
 ### Measuring Linux polling cost
 
 With Blood and Clang on your PATH, run `./tools/benchmark.sh` from the source directory. The script builds an isolated Blood benchmark using the same probe sources and optimization level 2. After a warm-up it reports 100-sample median and 95th-percentile times in nanoseconds for a full hardware scan, a monitored refresh, and memory-only discovery. Measurements exclude process startup, output formatting, rendering, and the wait between UI samples. Device count, kernel drivers and host load affect the results.
+
+## Support and contributions
+
+[Report a problem or request hardware support](https://github.com/hasnaina955/bhwinfo/issues/new/choose). Include your BWinfo version, OS, device model and steps to reproduce. Remove hostnames, serial numbers, addresses and device identifiers before sharing reports.
+
+For a code change, run the Blood checks above and include a small test or a sanitized fixture when possible. For a platform-specific change, tell reviewers which hardware or VM you used and which checks you ran.
 
 ## License
 

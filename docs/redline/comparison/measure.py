@@ -27,7 +27,7 @@ def metadata(name, data):
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("archive", type=Path, help="HWiNFO portable 8.70 ZIP")
-parser.add_argument("bhwinfo", type=Path, nargs="?", help="Windows x64 bhwinfo.exe")
+parser.add_argument("bwinfo", type=Path, nargs="?", help="Windows x64 bwinfo.exe")
 args = parser.parse_args()
 
 archive_sha256 = hashlib.sha256(args.archive.read_bytes()).hexdigest()
@@ -52,8 +52,8 @@ with zipfile.ZipFile(args.archive) as archive:
         raise ValueError("Unexpected HWiNFO version string")
     report["hwinfo"]["file_version"] = version
 
-if args.bhwinfo:
-    report["bhwinfo"] = metadata(args.bhwinfo.name, args.bhwinfo.read_bytes())
-    relative_size = report["bhwinfo"]["bytes"] / report["hwinfo"]["bytes"]
-    report["bhwinfo_percent_fewer_exe_bytes"] = round(100 * (1 - relative_size), 2)
+if args.bwinfo:
+    report["bwinfo"] = metadata(args.bwinfo.name, args.bwinfo.read_bytes())
+    relative_size = report["bwinfo"]["bytes"] / report["hwinfo"]["bytes"]
+    report["bwinfo_percent_fewer_exe_bytes"] = round(100 * (1 - relative_size), 2)
 print(json.dumps(report, indent=2))
