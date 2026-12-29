@@ -1,0 +1,121 @@
+namespace bhwinfo
+
+/// Normalize a hex ID like "0x8086" or "1AF4" into lowercase without "0x" prefix.
+pub fn normalize_hex(raw: str) -> str {
+    let t = raw.trim()
+    let stripped = if t.starts_with("0x") || t.starts_with("0X") {
+        (try t.strip_prefix("0x")).ok() ?? ((try t.strip_prefix("0X")).ok() ?? t)
+    } else {
+        t
+    }
+    let b = std.text.Builder.from_str("")
+    for i in 0u64..stripped.len() {
+        let ch = stripped.byte(i)
+        let lower: u8 = if ch >= 65 && ch <= 90 { ch + 32 } else { ch }
+        if lower < 128 {
+            b.push_byte(lower)
+        }
+    }
+    b.finish()
+}
+
+/// Look up a common PCI vendor name from its 4-digit hex vendor ID.
+pub fn pci_vendor_name(vendor_id: str) -> str {
+    let id = normalize_hex(vendor_id)
+    match id {
+        "8086" => "Intel Corporation",
+        "1022" => "AMD",
+        "1002" => "AMD/ATI",
+        "10de" => "NVIDIA Corporation",
+        "1af4" => "Red Hat (Virtio)",
+        "1b36" => "Red Hat (QEMU)",
+        "15ad" => "VMware",
+        "1ab8" => "Parallels",
+        "1414" => "Microsoft (Hyper-V)",
+        "1d0f" => "Amazon (AWS)",
+        "1ae0" => "Google",
+        "14e4" => "Broadcom",
+        "10ec" => "Realtek",
+        "168c" => "Qualcomm Atheros",
+        "17cb" => "Qualcomm",
+        "144d" => "Samsung Electronics",
+        "15b7" => "Sandisk / WD",
+        "1c5c" => "SK hynix",
+        "1987" => "Phison",
+        "c0a9" => "Micron / Crucial",
+        "1e0f" => "Kioxia",
+        "1106" => "VIA Technologies",
+        "1039" => "SiS",
+        "104c" => "Texas Instruments",
+        "1b21" => "ASMedia",
+        "1912" => "Renesas",
+        "10b5" => "PLX Technology",
+        "1234" => "QEMU",
+        "80ee" => "VirtualBox",
+        "106b" => "Apple",
+        "13b5" => "ARM",
+        "19e5" => "Huawei",
+        "15b3" => "Mellanox",
+        _ => "Unknown (${id})",
+    }
+}
+
+/// Look up a human-readable PCI class name from a 6-digit hex class code (e.g. "020000").
+pub fn pci_class_name(class_code: str) -> str {
+    let raw = normalize_hex(class_code)
+    let code = if raw.len() == 5 {
+        "0$raw"
+    } else {
+        raw
+    }
+    if code.len() < 4 {
+        return "Unknown (${code})"
+    }
+    let class_sub = str_slice(code, 0, 4)
+    let class_major = str_slice(code, 0, 2)
+    match class_sub {
+        "0001" => "VGA compatible device (legacy)",
+        "0100" => "SCSI storage controller",
+        "0101" => "IDE interface",
+        "0104" => "RAID bus controller",
+        "0106" => "SATA controller (AHCI)",
+        "0107" => "SAS controller",
+        "0108" => "Non-Volatile memory (NVMe)",
+        "0180" => "Mass storage controller",
+        "0200" => "Ethernet controller",
+        "0280" => "Network / Wi-Fi controller",
+        "0300" => "VGA compatible controller",
+        "0302" => "3D controller",
+        "0380" => "Display controller",
+        "0401" => "Multimedia audio controller",
+        "0403" => "Audio device",
+        "0500" => "RAM memory",
+        "0600" => "Host bridge",
+        "0601" => "ISA bridge",
+        "0604" => "PCI bridge",
+        "0680" => "Bridge",
+        "0700" => "Serial controller",
+        "0780" => "Communication controller",
+        "0800" => "PIC",
+        "0805" => "SD Host controller",
+        "0880" => "System peripheral",
+        "0c03" => "USB controller",
+        "0c05" => "SMBus controller",
+        "0d11" => "Bluetooth controller",
+        "1180" => "Signal processing controller",
+        "ffff" => "Unassigned / virtual device",
+        _ => match class_major {
+            "01" => "Storage controller",
+            "02" => "Network controller",
+            "03" => "Display controller",
+            "04" => "Multimedia controller",
+            "05" => "Memory controller",
+            "06" => "Bridge device",
+            "07" => "Communication controller",
+            "08" => "Generic system peripheral",
+            "0c" => "Serial bus controller",
+            "0d" => "Wireless controller",
+            _ => "Device class ${code}",
+        },
+    }
+}

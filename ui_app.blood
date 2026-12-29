@@ -1,0 +1,573 @@
+namespace bhwinfo
+
+@derive(Copy, Eq)
+pub enum UiTab {
+    Overview
+    Sensors
+    StorageNet
+    PciUsb
+}
+
+@derive(Copy, Eq)
+pub enum UiMsg {
+    SelectTab { index: u64 }
+    Refresh
+    Tick
+    ToggleAuto
+    ToggleLight
+}
+
+pub struct UiState {
+    report: HwReport,
+    tab: u64 = 0u64,
+    light: bool = false,
+    auto_refresh: bool = true,
+    refresh_count: u64 = 1u64,
+}
+
+priv fn active_theme(light: bool) -> ui.tokens.Theme {
+    if light { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }
+}
+
+priv fn active_colors(theme: ui.tokens.Theme) -> ui.Theme {
+    match theme {
+        ui.tokens.Theme.Dark => ui.Theme.dark(),
+        ui.tokens.Theme.Light => ui.Theme.light(),
+    }
+}
+
+/// Parse leading floating value from a sensor string like "45.0 °C" or "36%" or "1.4 / 4.0 GiB".
+priv fn parse_leading_f32(s: str) -> f32 {
+    let t = s.trim()
+    let b = std.bytes.Bytes.new()
+    let seen_dot = false
+    let started = false
+    for i in 0u64..t.len() {
+        let ch = t.byte(i)
+        if !started && ch == 45u8 {
+            b.push_byte(ch)
+            started = true
+        } else if ch >= 48u8 && ch <= 57u8 {
+            b.push_byte(ch)
+            started = true
+        } else if !seen_dot && ch == 46u8 {
+            b.push_byte(ch)
+            seen_dot = true
+            started = true
+        } else if started {
+            break
+        }
+    }
+    let num = (try b.to_str()).ok() ?? ""
+    if num.is_empty() || num == "-" {
+        return 0.0
+    }
+    ((try std.num.parse_f64(num)).ok() ?? 0.0).to_f32()
+}
+
+priv fn sensor_ratio_from_pair(s: str) -> f32 {
+    let pair = (try s.split_once("/")).ok()
+    match pair {
+        .None => 0.0,
+        .Some(p) => {
+            let num = parse_leading_f32(p.before)
+            let den = parse_leading_f32(p.after)
+            if den <= 0.0 { 0.0 } else { ui.clamp01(num / den) }
+        }
+    }
+}
+
+priv fn temp_tone(c: f32) -> ui.kit.BadgeTone {
+    if c >= 80.0 {
+        ui.kit.BadgeTone.Danger
+    } else if c >= 65.0 {
+        ui.kit.BadgeTone.Warn
+    } else {
+        ui.kit.BadgeTone.Ok
+    }
+}
+
+priv fn sensor_tone(kind: str, val: str) -> ui.kit.BadgeTone {
+    if kind.contains("temp") || kind == "thermal" {
+        temp_tone(parse_leading_f32(val))
+    } else if kind.contains("load") || kind.contains("usage") {
+        let pct = parse_leading_f32(val)
+        if pct >= 90.0 { .Danger } else if pct >= 70.0 { .Warn } else { .Ok }
+    } else if kind.contains("power") {
+        .Accent
+    } else if kind.contains("fan") {
+        .Link
+    } else {
+        .Neutral
+    }
+}
+
+priv fn find_sensor_value(sensors: Vec<SensorInfo>, kind: str, label_substr: str) -> str {
+    for s in sensors {
+        let kind_ok = kind.is_empty() || s.kind == kind
+        let lbl_ok = label_substr.is_empty() || s.label.contains(label_substr)
+        if kind_ok && lbl_ok {
+            return s.value.clone()
+        }
+    }
+    ""
+}
+
+priv fn kv_row<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, theme: ui.tokens.Theme) {
+    let pal = active_colors(theme)
+    let k_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_MEDIUM)).with_color(pal.muted))
+    let v_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_REGULAR)).with_color(pal.text))
+    v.row(key, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 12.0 }) { mut v =>
+        v.text("k", label, k_st)
+        v.text("v", value, v_st)
+    }
+}
+
+priv fn draw_meter_row<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    title: str,
+    value_text: str,
+    ratio: f32,
+    warn_at: f32,
+    danger_at: f32,
+    theme: ui.tokens.Theme,
+) {
+    let pal = active_colors(theme)
+    let k_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_MEDIUM)).with_color(pal.muted))
+    let v_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_SEMIBOLD)).with_color(pal.text))
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("title", title, k_st)
+            v.text("val", value_text, v_st)
+        }
+        ui.kit.meter(mut v, "bar", ratio, warn_at, danger_at, 0.0, theme)
+    }
+}
+
+priv fn draw_overview(s: UiState, mut v: ui.View<UiMsg>, theme: ui.tokens.Theme) {
+    let r = s.report
+    let cpu_load_str = find_sensor_value(r.sensors, "cpu-load", "")
+    let cpu_load_ratio = if cpu_load_str.is_empty() { 0.0 } else { ui.clamp01(parse_leading_f32(cpu_load_str) / 100.0) }
+    let gpu_temp = find_sensor_value(r.sensors, "gpu-temp", "")
+    let gpu_load = find_sensor_value(r.sensors, "gpu-load", "")
+    let gpu_power = find_sensor_value(r.sensors, "gpu-power", "")
+    let gpu_clk = find_sensor_value(r.sensors, "gpu-clock", "Core")
+    let gpu_mclk = find_sensor_value(r.sensors, "gpu-clock", "Memory")
+    let gpu_volt = find_sensor_value(r.sensors, "gpu-volt", "")
+    let gpu_fan = find_sensor_value(r.sensors, "gpu-fan", "")
+    let gpu_vram = find_sensor_value(r.sensors, "gpu-vram", "")
+
+    let mem_ratio = if r.memory.total_kb > 0 { ui.clamp01(r.memory.used_kb.to_f32() / r.memory.total_kb.to_f32()) } else { 0.0 }
+    let swap_ratio = if r.memory.swap_total_kb > 0 { ui.clamp01(r.memory.swap_used_kb.to_f32() / r.memory.swap_total_kb.to_f32()) } else { 0.0 }
+
+    v.col("ov", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+        // Row 1: CPU & Memory
+        v.row("row1", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Start }) { mut v =>
+            v.col("cpu_wrap", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                ui.kit.card_titled(mut v, "cpu", "CPU", or_unknown(r.cpu.model), .Elevated, theme) { mut v =>
+                    if !cpu_load_str.is_empty() {
+                        draw_meter_row(mut v, "cpu_load", "Utilization", cpu_load_str, cpu_load_ratio, 0.70, 0.90, theme)
+                    }
+                    kv_row(mut v, "topo", "Topology", "${r.cpu.sockets} socket · ${r.cpu.physical_cores}c / ${r.cpu.logical_threads}t", theme)
+                    if !r.cpu.mhz.is_empty() {
+                        kv_row(mut v, "mhz", "Base Clock", "${r.cpu.mhz} MHz", theme)
+                    }
+                    if r.cpu.cache_kb > 0 {
+                        kv_row(mut v, "cache", "Cache", format_kib(r.cpu.cache_kb), theme)
+                    }
+                    if !r.cpu.microcode.is_empty() {
+                        kv_row(mut v, "ucode", "Microcode", r.cpu.microcode, theme)
+                    }
+                    v.row("flags", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        if r.cpu.has_sse4_2 { ui.kit.badge(mut v, "sse", "SSE4.2", .Neutral, theme) }
+                        if r.cpu.has_aes { ui.kit.badge(mut v, "aes", "AES-NI", .Ok, theme) }
+                        if r.cpu.has_avx2 { ui.kit.badge(mut v, "avx2", "AVX2", .Link, theme) }
+                        if r.cpu.has_avx512 { ui.kit.badge(mut v, "avx512", "AVX-512", .Accent, theme) }
+                    }
+                }
+            }
+
+            v.col("mem_wrap", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                ui.kit.card_titled(mut v, "mem", "Memory", "${format_kib(r.memory.total_kb)} total", .Elevated, theme) { mut v =>
+                    draw_meter_row(mut v, "ram", "RAM Used", "${format_kib(r.memory.used_kb)} (${format_pct(r.memory.used_kb, r.memory.total_kb)})", mem_ratio, 0.75, 0.90, theme)
+                    if r.memory.swap_total_kb > 0 {
+                        draw_meter_row(mut v, "swap", "Pagefile / Swap", "${format_kib(r.memory.swap_used_kb)} / ${format_kib(r.memory.swap_total_kb)}", swap_ratio, 0.75, 0.90, theme)
+                    }
+                    kv_row(mut v, "avail", "Available", format_kib(r.memory.available_kb), theme)
+                    if r.memory.cached_kb > 0 {
+                        kv_row(mut v, "cached", "Cached", format_kib(r.memory.cached_kb), theme)
+                    }
+                }
+            }
+        }
+
+        // Row 2: GPU/Sensors & System
+        v.row("row2", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Start }) { mut v =>
+            v.col("gpu_wrap", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                let sub = if gpu_temp.is_empty() { "${r.sensors.len()} live reading(s)" } else { "Temperature ${gpu_temp}" }
+                ui.kit.card_titled(mut v, "gpu", "GPU & Sensors", sub, .Elevated, theme) { mut v =>
+                    if !gpu_temp.is_empty() {
+                        v.row("trow", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            let pal = active_colors(theme)
+                            let k_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_MEDIUM)).with_color(pal.muted))
+                            v.text("k", "GPU Temperature", k_st)
+                            ui.kit.badge(mut v, "tb", gpu_temp, temp_tone(parse_leading_f32(gpu_temp)), theme)
+                        }
+                    }
+                    if !gpu_load.is_empty() {
+                        draw_meter_row(mut v, "gload", "GPU Load", gpu_load, ui.clamp01(parse_leading_f32(gpu_load) / 100.0), 0.75, 0.92, theme)
+                    }
+                    if !gpu_vram.is_empty() {
+                        let vr = sensor_ratio_from_pair(gpu_vram)
+                        if vr > 0.0 {
+                            draw_meter_row(mut v, "gvram", "Dedicated VRAM", gpu_vram, vr, 0.80, 0.92, theme)
+                        } else {
+                            kv_row(mut v, "gvram_kv", "Dedicated VRAM", gpu_vram, theme)
+                        }
+                    }
+                    if !gpu_power.is_empty() { kv_row(mut v, "gpwr", "GPU Power", gpu_power, theme) }
+                    if !gpu_clk.is_empty() {
+                        let clk_line = if gpu_mclk.is_empty() { gpu_clk } else { "${gpu_clk} / ${gpu_mclk} mem" }
+                        kv_row(mut v, "gclk", "Clocks", clk_line, theme)
+                    }
+                    if !gpu_volt.is_empty() { kv_row(mut v, "gvddc", "Voltage", gpu_volt, theme) }
+                    if !gpu_fan.is_empty() { kv_row(mut v, "gfan", "Fan Speed", gpu_fan, theme) }
+                }
+            }
+
+            v.col("sys_wrap", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                let board = "${r.system.board_vendor} ${r.system.board_name}".trim()
+                ui.kit.card_titled(mut v, "sys", "System", or_unknown(r.system.os_name), .Elevated, theme) { mut v =>
+                    kv_row(mut v, "host", "Hostname", or_unknown(r.system.hostname), theme)
+                    kv_row(mut v, "kernel", "Build", or_unknown(r.system.kernel), theme)
+                    kv_row(mut v, "up", "Uptime", format_uptime(r.system.uptime_secs), theme)
+                    if !board.is_empty() {
+                        kv_row(mut v, "board", "Motherboard", board, theme)
+                    }
+                    if !r.system.bios_version.is_empty() {
+                        let bios = if r.system.bios_date.is_empty() { r.system.bios_version.clone() } else { "${r.system.bios_version} (${r.system.bios_date})" }
+                        kv_row(mut v, "bios", "BIOS", bios, theme)
+                    }
+                    if !r.power.is_empty() {
+                        v.row("pwr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                            let pal = active_colors(theme)
+                            let k_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_MEDIUM)).with_color(pal.muted))
+                            v.text("k", "Power", k_st)
+                            v.row("pb", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                                for i in 0u64..r.power.len() {
+                                    let pw = r.power[i]
+                                    let lbl = if pw.capacity_pct.is_empty() { "${pw.name}: ${or_unknown(pw.status)}" } else { "${pw.name}: ${pw.capacity_pct}" }
+                                    ui.kit.badge(mut v, "pw_${i}", lbl, .Ok, theme)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Compact storage summary
+        ui.kit.card_titled(mut v, "disks", "Storage", "${r.disks.len()} physical drive(s)", .Default, theme) { mut v =>
+            for i in 0u64..r.disks.len() {
+                let d = r.disks[i]
+                let label = if d.name.starts_with("PhysicalDrive") { d.name.clone() } else { "/dev/${d.name}" }
+                let mtext = if d.mounts.is_empty() { "unmounted" } else { join_str(d.mounts, ", ") }
+                let kind_tone = if d.kind == "NVMe" { ui.kit.BadgeTone.Link } else if d.kind == "SSD" { ui.kit.BadgeTone.Ok } else { ui.kit.BadgeTone.Neutral }
+                v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 10.0 }) { mut v =>
+                    v.row("left", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        let pal = active_colors(theme)
+                        let n_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.5, ui.FACE_SEMIBOLD)).with_color(pal.text))
+                        let m_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_REGULAR)).with_color(pal.muted))
+                        ui.kit.badge(mut v, "kind", d.kind, kind_tone, theme)
+                        v.text("name", "${label}  ${d.model}".trim(), n_st)
+                        v.text("mnt", mtext, m_st)
+                    }
+                    let pal = active_colors(theme)
+                    let sz_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.5, ui.FACE_SEMIBOLD)).with_color(pal.text))
+                    v.text("sz", format_bytes(d.size_bytes), sz_st)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_sensor_group(
+    mut v: ui.View<UiMsg>,
+    key: str,
+    title: str,
+    sensors: Vec<SensorInfo>,
+    want_a: str,
+    want_b: str,
+    theme: ui.tokens.Theme,
+) {
+    let matches: Vec<SensorInfo> = []
+    for s in sensors {
+        let hit = (!want_a.is_empty() && s.kind.contains(want_a)) || (!want_b.is_empty() && s.kind.contains(want_b))
+        if hit {
+            matches.push(s.clone())
+        }
+    }
+    if matches.is_empty() {
+        return
+    }
+    ui.kit.card_titled(mut v, key, title, "${matches.len()} sensor(s)", .Default, theme) { mut v =>
+        for i in 0u64..matches.len() {
+            let s = matches[i]
+            v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 12.0 }) { mut v =>
+                let pal = active_colors(theme)
+                let l_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.5, ui.FACE_REGULAR)).with_color(pal.text))
+                let s_st = v.style(ui.Style.plain().with_font(ui.Font.sized(11.0, ui.FACE_REGULAR)).with_color(pal.muted))
+                v.row("lbl", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    v.text("t", or_unknown(s.label), l_st)
+                    v.text("id", s.name, s_st)
+                }
+                ui.kit.badge(mut v, "val", or_unknown(s.value), sensor_tone(s.kind, s.value), theme)
+            }
+        }
+    }
+}
+
+priv fn draw_sensors(s: UiState, mut v: ui.View<UiMsg>, theme: ui.tokens.Theme) {
+    let has_cpu_temp = false
+    for sn in s.report.sensors {
+        if sn.kind == "hwinfo-temp" || sn.kind == "thermal" {
+            has_cpu_temp = true
+        }
+    }
+    v.col("sens", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+        if !has_cpu_temp && (std.os.target() is .Windows) {
+            ui.kit.callout(
+                mut v,
+                "hwinfo_tip",
+                .Info,
+                "CPU / Motherboard Temperatures",
+                "Windows does not expose Ryzen/Intel die temperatures without a kernel driver. Start HWiNFO64 with Shared Memory Support enabled to show CPU, VRM, chipset, and NVMe temperatures here automatically.",
+                theme,
+            )
+        }
+        draw_sensor_group(mut v, "grp_temp", "Thermal", s.report.sensors, "temp", "thermal", theme)
+        draw_sensor_group(mut v, "grp_load", "Utilization & Memory", s.report.sensors, "load", "vram", theme)
+        draw_sensor_group(mut v, "grp_pwr", "Power & Voltage", s.report.sensors, "power", "volt", theme)
+        draw_sensor_group(mut v, "grp_clk", "Clocks & Fans", s.report.sensors, "clock", "fan", theme)
+        draw_sensor_group(mut v, "grp_hw_u", "Additional Readings", s.report.sensors, "usage", "cooling", theme)
+    }
+}
+
+priv fn draw_storage_net(s: UiState, mut v: ui.View<UiMsg>, theme: ui.tokens.Theme) {
+    let r = s.report
+    v.col("sn", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+        ui.kit.card_titled(mut v, "st_card", "Storage Drives", "${r.disks.len()} device(s)", .Elevated, theme) { mut v =>
+            for i in 0u64..r.disks.len() {
+                let d = r.disks[i]
+                let label = if d.name.starts_with("PhysicalDrive") { d.name.clone() } else { "/dev/${d.name}" }
+                let vm = if d.vendor.is_empty() { d.model.clone() } else if d.model.is_empty() { d.vendor.clone() } else { "${d.vendor} ${d.model}" }
+                v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                    if i > 0 { ui.kit.divider_h(mut v, "div", theme) }
+                    v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        let pal = active_colors(theme)
+                        let n_st = v.style(ui.Style.plain().with_font(ui.Font.sized(13.0, ui.FACE_SEMIBOLD)).with_color(pal.text))
+                        v.row("l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            ui.kit.badge(mut v, "k", d.kind, if d.kind == "NVMe" { .Link } else { .Neutral }, theme)
+                            v.text("n", label, n_st)
+                            if d.removable { ui.kit.badge(mut v, "rem", "Removable", .Warn, theme) }
+                        }
+                        v.text("sz", format_bytes(d.size_bytes), n_st)
+                    }
+                    if !vm.is_empty() { kv_row(mut v, "vm", "Model", vm, theme) }
+                    if !d.mounts.is_empty() { kv_row(mut v, "mt", "Mounts", join_str(d.mounts, ", "), theme) }
+                }
+            }
+        }
+
+        ui.kit.card_titled(mut v, "net_card", "Network Adapters", "${r.network.len()} interface(s)", .Elevated, theme) { mut v =>
+            for i in 0u64..r.network.len() {
+                let n = r.network[i]
+                let st_tone = if n.state == "up" { ui.kit.BadgeTone.Ok } else if n.state == "down" { ui.kit.BadgeTone.Danger } else { ui.kit.BadgeTone.Neutral }
+                v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                    if i > 0 { ui.kit.divider_h(mut v, "div", theme) }
+                    v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        let pal = active_colors(theme)
+                        let n_st = v.style(ui.Style.plain().with_font(ui.Font.sized(13.0, ui.FACE_SEMIBOLD)).with_color(pal.text))
+                        v.row("l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            ui.kit.badge(mut v, "st", or_unknown(n.state), st_tone, theme)
+                            v.text("n", n.name, n_st)
+                        }
+                        if !n.speed_mbps.is_empty() {
+                            ui.kit.badge(mut v, "sp", n.speed_mbps, .Link, theme)
+                        }
+                    }
+                    if !n.driver.is_empty() { kv_row(mut v, "drv", "Adapter / Driver", n.driver, theme) }
+                    kv_row(mut v, "mac", "MAC / MTU", "${or_unknown(n.mac)}  ·  MTU ${n.mtu}", theme)
+                    kv_row(mut v, "io", "Traffic", "RX ${format_bytes(n.rx_bytes)} (${n.rx_packets} pkts)  ·  TX ${format_bytes(n.tx_bytes)} (${n.tx_packets} pkts)", theme)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_pci_usb(s: UiState, mut v: ui.View<UiMsg>, theme: ui.tokens.Theme) {
+    let r = s.report
+    v.col("pu", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+        ui.kit.card_titled(mut v, "pci_card", "PCI Devices", "${r.pci.len()} device(s)", .Default, theme) { mut v =>
+            for i in 0u64..r.pci.len() {
+                let p = r.pci[i]
+                v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 10.0 }) { mut v =>
+                    let pal = active_colors(theme)
+                    let t_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_MEDIUM)).with_color(pal.text))
+                    let m_st = v.style(ui.Style.plain().with_font(ui.Font.sized(11.5, ui.FACE_REGULAR)).with_color(pal.muted))
+                    v.row("l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        ui.kit.badge(mut v, "slot", p.slot, .Neutral, theme)
+                        v.text("cls", p.class_name, t_st)
+                        v.text("ven", "${p.vendor_name} [${p.vendor_id}:${p.device_id}]", m_st)
+                    }
+                    if !p.driver.is_empty() {
+                        ui.kit.badge(mut v, "drv", p.driver, .Link, theme)
+                    }
+                }
+            }
+        }
+
+        if !r.usb.is_empty() {
+            ui.kit.card_titled(mut v, "usb_card", "USB Devices", "${r.usb.len()} device(s)", .Default, theme) { mut v =>
+                for i in 0u64..r.usb.len() {
+                    let u = r.usb[i]
+                    v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 10.0 }) { mut v =>
+                        let pal = active_colors(theme)
+                        let t_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_MEDIUM)).with_color(pal.text))
+                        let m_st = v.style(ui.Style.plain().with_font(ui.Font.sized(11.5, ui.FACE_REGULAR)).with_color(pal.muted))
+                        v.row("l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            ui.kit.badge(mut v, "id", "${u.vendor_id}:${u.product_id}", .Neutral, theme)
+                            v.text("prod", or_unknown(u.product), t_st)
+                            v.text("mfr", u.manufacturer, m_st)
+                        }
+                        v.text("bus", u.bus_id, m_st)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_ui(s: UiState, mut v: ui.View<UiMsg>) {
+    let theme = active_theme(s.light)
+    let pal = active_colors(theme)
+    let root_st = v.style(ui.Style.plain().with_bg(pal.bg))
+    let title_st = v.style(ui.Style.plain().with_font(ui.Font.sized(20.0, ui.FACE_BOLD)).with_color(pal.text))
+    let sub_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_REGULAR)).with_color(pal.muted))
+    let tab_labels: [str; 4] = ["Overview", "Sensors", "Storage & Net", "PCI & USB"]
+
+    v.col("root", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 12.0, style: root_st }) { mut v =>
+        // Header bar
+        v.row("header", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 12.0 }) { mut v =>
+            v.col("brand", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+                v.row("tline", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    v.text("title", "bhwinfo", title_st)
+                    ui.kit.badge(mut v, "status", if s.auto_refresh { "Live" } else { "Paused" }, if s.auto_refresh { .Ok } else { .Neutral }, theme)
+                    ui.kit.badge(mut v, "cnt", "#${s.refresh_count}", .Neutral, theme)
+                }
+                v.text("sub", "${or_unknown(s.report.system.hostname)}  ·  ${or_unknown(s.report.system.os_name)}  ·  ${or_unknown(s.report.cpu.model)}", sub_st)
+            }
+            v.row("controls", ui.Box { w: .Hug, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                ui.kit.switch_compact(mut v, "auto", "Auto", s.auto_refresh, UiMsg.ToggleAuto, theme)
+                ui.kit.switch_compact(mut v, "theme", "Light", s.light, UiMsg.ToggleLight, theme)
+                ui.kit.button(mut v, "refresh", "Refresh", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, theme, UiMsg.Refresh)
+            }
+        }
+
+        // Tabs
+        ui.kit.tabs(mut v, "tabs", tab_labels, s.tab, .Underline, theme) { i => UiMsg.SelectTab { index: i } }
+
+        // Scrollable content area
+        v.scroll("content", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if s.tab == 0u64 {
+                draw_overview(s, mut v, theme)
+            } else if s.tab == 1u64 {
+                draw_sensors(s, mut v, theme)
+            } else if s.tab == 2u64 {
+                draw_storage_net(s, mut v, theme)
+            } else {
+                draw_pci_usb(s, mut v, theme)
+            }
+        }
+    }
+}
+
+priv fn load_live_report(root: str, include_loop: bool) -> HwReport needs { std.sys.Fs, std.sys.Env, WinProbe } {
+    if root.is_empty() && (std.os.target() is .Windows) {
+        probe_windows()
+    } else {
+        probe_all(root, include_loop)
+    }
+}
+
+pub fn run_ui(root: str, include_loop: bool, screenshot_path: str, start_tab: u64) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, ui.WindowHost, WinProbe } {
+    let initial = load_live_report(root, include_loop)
+    let clamped_tab = if start_tab > 3u64 { 0u64 } else { start_tab }
+    let state = UiState { report: initial, tab: clamped_tab }
+    let sh = ui.Window.open(1040.0, 740.0, "bhwinfo", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !sh.is_open() {
+        return 2u8
+    }
+    defer sh.close()
+    let _ = sh.set_min_size(760.0, 520.0)
+    let scene = ui.Scene.new<UiMsg>(1040.0, 740.0)
+    let ev_buf = std.buf.filled<ui.engine.HostEvent>(32u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let text = ui.OutlineText {}
+    let last_ns = std.sys.Clock.now()
+
+    loop {
+        let kind = scene.step_host_with(state, mut sh, draw_ui)
+        if !screenshot_path.is_empty() {
+            let _ = sh.present_offscreen(mut scene, kind, false)
+            let saved = sh.screenshot(screenshot_path)
+            if !saved {
+                std.sys.Stdio.eprintln("bhwinfo: failed to save screenshot")
+                return 1u8
+            }
+            return 0u8
+        }
+        if !(kind is ui.engine.FrameKind.Idle) {
+            let _ = sh.present(mut scene, kind, false)
+        }
+        let prev_light = state.light
+        let prev_cnt = state.refresh_count
+        let slice = std.buf.slice_mut<ui.engine.HostEvent>(mut ev_buf, 0u64, 32u64)
+        let alive = sh.poll_inputs_with(16u64, mut slice, mut scene, mut state, text, draw_ui) { mut st, move msg, move sink =>
+            match move msg {
+                .SelectTab { index } => {
+                    st.tab = index
+                }
+                .Refresh => {
+                    st.refresh_count += 1u64
+                }
+                .Tick => {
+                    st.refresh_count += 1u64
+                }
+                .ToggleAuto => {
+                    st.auto_refresh = !st.auto_refresh
+                }
+                .ToggleLight => {
+                    st.light = !st.light
+                }
+            }
+            sink
+        }
+        if !alive { break }
+        if prev_light != state.light {
+            let _ = sh.set_theme(active_theme(state.light))
+        }
+        let now_ns = std.sys.Clock.now()
+        if state.refresh_count != prev_cnt {
+            state.report = load_live_report(root, include_loop)
+            last_ns = now_ns
+            scene.invalidate()
+        } else if state.auto_refresh && now_ns >= last_ns && (now_ns - last_ns) >= 1_500_000_000u64 {
+            state.report = load_live_report(root, include_loop)
+            state.refresh_count += 1u64
+            last_ns = now_ns
+            scene.invalidate()
+        }
+    }
+    0u8
+}

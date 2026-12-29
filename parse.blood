@@ -1,0 +1,341 @@
+namespace bhwinfo
+
+/// Extract a trimmed value for `key: value` lines (used for /proc/cpuinfo and /proc/meminfo).
+pub fn parse_colon_value(text: str, key: str) -> str {
+    for line in text.lines() {
+        let pair = (try line.split_once(":")).ok()
+        match pair {
+            .Some(p) => {
+                if p.before.trim() == key {
+                    return p.after.trim()
+                }
+            }
+            .None => {}
+        }
+    }
+    ""
+}
+
+/// Extract a trimmed value for `KEY=value` lines (used for uevent and /etc/os-release).
+pub fn parse_eq_value(text: str, key: str) -> str {
+    for line in text.lines() {
+        let pair = (try line.split_once("=")).ok()
+        match pair {
+            .Some(p) => {
+                if p.before.trim() == key {
+                    return strip_quotes(p.after.trim())
+                }
+            }
+            .None => {}
+        }
+    }
+    ""
+}
+
+priv fn strip_quotes(s: str) -> str {
+    let t = s.trim()
+    if t.len() >= 2 && t.starts_with("\"") && t.ends_with("\"") {
+        let no_prefix = (try t.strip_prefix("\"")).ok() ?? t
+        (try no_prefix.strip_suffix("\"")).ok() ?? no_prefix
+    } else {
+        t
+    }
+}
+
+/// Return the substring `[from..to)` clamped to `s.len()`.
+pub fn str_slice(s: str, from: u64, to: u64) -> str {
+    let start = if from > s.len() { s.len() } else { from }
+    let end = if to > s.len() { s.len() } else if to < start { start } else { to }
+    let b = std.bytes.Bytes.with_capacity(end - start)
+    for i in start..end {
+        b.push_byte(s.byte(i))
+    }
+    (try b.to_str()).ok() ?? ""
+}
+
+/// Parse the leading unsigned integer from a string (e.g. "46080 KB" -> 46080).
+pub fn parse_leading_u64(s: str) -> u64 {
+    let t = s.trim()
+    let end = std.text.skip_bytes(t, 0) { b => b >= 48 && b <= 57 }
+    if end == 0 {
+        return 0
+    }
+    let num_part = str_slice(t, 0, end)
+    (try std.num.parse_u64(num_part)).ok() ?? 0
+}
+
+/// Parse `/proc/cpuinfo` text into a structured `CpuInfo`.
+pub fn parse_cpuinfo(text: str) -> CpuInfo {
+    let vendor = ""
+    let model = ""
+    let family = ""
+    let model_num = ""
+    let stepping = ""
+    let microcode = ""
+    let mhz = ""
+    let cache_kb: u64 = 0
+    let bogomips = ""
+    let address_sizes = ""
+    let virtualization = ""
+    let logical_threads: u64 = 0
+    let flags_count: u64 = 0
+    let has_sse4_2 = false
+    let has_aes = false
+    let has_avx2 = false
+    let has_avx512 = false
+
+    let cur_phys = ""
+    let cur_core = ""
+    let sockets_seen: Map<str, bool> = Map.new()
+    let cores_seen: Map<str, bool> = Map.new()
+
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.is_empty() {
+            if !cur_phys.is_empty() {
+                sockets_seen.insert(cur_phys.clone(), true)
+                let ck = if cur_core.is_empty() {
+                    "${cur_phys}:${logical_threads}"
+                } else {
+                    "${cur_phys}:${cur_core}"
+                }
+                cores_seen.insert(ck, true)
+            }
+            cur_phys = ""
+            cur_core = ""
+            continue
+        }
+        let pair = (try line.split_once(":")).ok()
+        match pair {
+            .None => {}
+            .Some(p) => {
+                let k = p.before.trim()
+                let v = p.after.trim()
+                match k {
+                    "processor" => { logical_threads += 1 }
+                    "vendor_id" => { if vendor.is_empty() { vendor = v } }
+                    "model name" => { if model.is_empty() { model = v } }
+                    "cpu family" => { if family.is_empty() { family = v } }
+                    "model" => { if model_num.is_empty() { model_num = v } }
+                    "stepping" => { if stepping.is_empty() { stepping = v } }
+                    "microcode" => { if microcode.is_empty() { microcode = v } }
+                    "cpu MHz" => { if mhz.is_empty() { mhz = v } }
+                    "cache size" => { if cache_kb == 0 { cache_kb = parse_leading_u64(v) } }
+                    "bogomips" => { if bogomips.is_empty() { bogomips = v } }
+                    "BogoMIPS" => { if bogomips.is_empty() { bogomips = v } }
+                    "address sizes" => { if address_sizes.is_empty() { address_sizes = v } }
+                    "physical id" => { cur_phys = v }
+                    "core id" => { cur_core = v }
+                    "flags" => {
+                        if flags_count == 0 {
+                            for f in v.split_whitespace() {
+                                flags_count += 1
+                                match f {
+                                    "sse4_2" => { has_sse4_2 = true }
+                                    "aes" => { has_aes = true }
+                                    "avx2" => { has_avx2 = true }
+                                    "avx512f" => { has_avx512 = true }
+                                    "vmx" => { if virtualization.is_empty() { virtualization = "VT-x" } }
+                                    "svm" => { if virtualization.is_empty() { virtualization = "AMD-V" } }
+                                    "hypervisor" => { virtualization = "Hypervisor guest" }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                    "Features" => {
+                        if flags_count == 0 {
+                            for f in v.split_whitespace() {
+                                flags_count += 1
+                                if f == "aes" { has_aes = true }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    if !cur_phys.is_empty() {
+        sockets_seen.insert(cur_phys.clone(), true)
+        let ck = if cur_core.is_empty() {
+            "${cur_phys}:${logical_threads}"
+        } else {
+            "${cur_phys}:${cur_core}"
+        }
+        cores_seen.insert(ck, true)
+    }
+
+    let sockets: u64 = if sockets_seen.len() > 0 { sockets_seen.len() } else if logical_threads > 0 { 1 } else { 0 }
+    let physical_cores: u64 = if cores_seen.len() > 0 { cores_seen.len() } else { logical_threads }
+
+    CpuInfo {
+        vendor,
+        model,
+        family,
+        model_num,
+        stepping,
+        microcode,
+        sockets,
+        physical_cores,
+        logical_threads,
+        mhz,
+        cache_kb,
+        bogomips,
+        address_sizes,
+        virtualization,
+        flags_count,
+        has_sse4_2,
+        has_aes,
+        has_avx2,
+        has_avx512,
+    }
+}
+
+/// Parse `/proc/meminfo` text into a structured `MemInfo`.
+pub fn parse_meminfo(text: str) -> MemInfo {
+    let total_kb = parse_leading_u64(parse_colon_value(text, "MemTotal"))
+    let free_kb = parse_leading_u64(parse_colon_value(text, "MemFree"))
+    let avail_raw = parse_leading_u64(parse_colon_value(text, "MemAvailable"))
+    let buffers_kb = parse_leading_u64(parse_colon_value(text, "Buffers"))
+    let cached_kb = parse_leading_u64(parse_colon_value(text, "Cached"))
+    let available_kb = if avail_raw > 0 { avail_raw } else { free_kb + buffers_kb + cached_kb }
+    let used_kb = if total_kb >= available_kb { total_kb - available_kb } else { 0 }
+    let swap_total_kb = parse_leading_u64(parse_colon_value(text, "SwapTotal"))
+    let swap_free_kb = parse_leading_u64(parse_colon_value(text, "SwapFree"))
+    let swap_used_kb = if swap_total_kb >= swap_free_kb { swap_total_kb - swap_free_kb } else { 0 }
+    let huge_pages_total = parse_leading_u64(parse_colon_value(text, "HugePages_Total"))
+    let huge_page_size_kb = parse_leading_u64(parse_colon_value(text, "Hugepagesize"))
+    MemInfo {
+        total_kb,
+        free_kb,
+        available_kb,
+        used_kb,
+        buffers_kb,
+        cached_kb,
+        swap_total_kb,
+        swap_free_kb,
+        swap_used_kb,
+        huge_pages_total,
+        huge_page_size_kb,
+    }
+}
+
+/// Parse `/proc/uptime` into whole uptime seconds.
+pub fn parse_uptime_secs(text: str) -> u64 {
+    let first = (try text.trim().split_once(" ")).ok()
+    match first {
+        .Some(p) => parse_leading_u64(p.before),
+        .None => parse_leading_u64(text),
+    }
+}
+
+/// Parse `/proc/loadavg` into (1m, 5m, 15m) strings.
+pub fn parse_loadavg(text: str) -> (str, str, str) {
+    let parts = text.trim().split_whitespace()
+    let l1 = parts.get_cloned(0) ?? "0.00"
+    let l5 = parts.get_cloned(1) ?? "0.00"
+    let l15 = parts.get_cloned(2) ?? "0.00"
+    (l1, l5, l15)
+}
+
+/// Parse `/etc/os-release` into a pretty OS name.
+pub fn parse_os_release(text: str) -> str {
+    let pretty = parse_eq_value(text, "PRETTY_NAME")
+    if !pretty.is_empty() {
+        return pretty
+    }
+    let name = parse_eq_value(text, "NAME")
+    let ver = parse_eq_value(text, "VERSION_ID")
+    if name.is_empty() {
+        ""
+    } else if ver.is_empty() {
+        name
+    } else {
+        "$name $ver"
+    }
+}
+
+/// Parse mount points belonging to `/dev/<dev_name>` (or its partitions) from `/proc/mounts`.
+pub fn parse_mounts_for_dev(mounts_text: str, dev_name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let prefix = "/dev/$dev_name"
+    for line in mounts_text.lines() {
+        let parts = line.split_whitespace()
+        let src = parts.get_cloned(0) ?? ""
+        let target = parts.get_cloned(1) ?? ""
+        if src == prefix || is_partition_of(src, dev_name, prefix) {
+            if !target.is_empty() {
+                out.push(target)
+            }
+        }
+    }
+    out
+}
+
+priv fn ends_with_digit(s: str) -> bool {
+    if s.is_empty() {
+        return false
+    }
+    let b = s.byte(s.len() - 1)
+    b >= 48 && b <= 57
+}
+
+priv fn is_all_digits(s: str, from: u64) -> bool {
+    if from >= s.len() {
+        return false
+    }
+    for i in from..s.len() {
+        let b = s.byte(i)
+        if b < 48 || b > 57 {
+            return false
+        }
+    }
+    true
+}
+
+priv fn is_partition_of(src: str, dev_name: str, prefix: str) -> bool {
+    let rest = (try src.strip_prefix(prefix)).ok()
+    match rest {
+        .None => false,
+        .Some(r) => {
+            if ends_with_digit(dev_name) {
+                r.len() >= 2 && r.byte(0) == 112 && is_all_digits(r, 1)
+            } else {
+                is_all_digits(r, 0)
+            }
+        }
+    }
+}
+
+@derive(Copy)
+pub struct NetCounters {
+    rx_bytes: u64,
+    rx_packets: u64,
+    tx_bytes: u64,
+    tx_packets: u64,
+}
+
+/// Parse `/proc/net/dev` into a map of interface name -> byte/packet counters.
+pub fn parse_net_dev(text: str) -> Map<str, NetCounters> {
+    let m: Map<str, NetCounters> = Map.new()
+    for line in text.lines() {
+        let pair = (try line.split_once(":")).ok()
+        match pair {
+            .None => {}
+            .Some(p) => {
+                let name = p.before.trim()
+                if name.is_empty() || name == "Inter-|   Receive" || name == "face" {
+                    continue
+                }
+                let cols = p.after.split_whitespace()
+                let rx_bytes = parse_leading_u64(cols.get_cloned(0) ?? "0")
+                let rx_packets = parse_leading_u64(cols.get_cloned(1) ?? "0")
+                let tx_bytes = parse_leading_u64(cols.get_cloned(8) ?? "0")
+                let tx_packets = parse_leading_u64(cols.get_cloned(9) ?? "0")
+                m.insert(name, NetCounters { rx_bytes, rx_packets, tx_bytes, tx_packets })
+            }
+        }
+    }
+    m
+}

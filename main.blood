@@ -1,0 +1,296 @@
+namespace bhwinfo
+
+struct CliConfig {
+    opts: RenderOptions,
+    color_explicit: bool,
+    root: str,
+    include_loop: bool,
+    help: bool,
+    version: bool,
+    error: str,
+}
+
+priv fn collect_args() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while true {
+        match std.sys.Env.arg(i) {
+            .Some(a) => {
+                out.push(a)
+                i += 1
+            }
+            .None => { break }
+        }
+    }
+    out
+}
+
+priv fn parse_args(args: Vec<str>) -> CliConfig {
+    let short = false
+    let json = false
+    let color = true
+    let color_explicit = false
+    let any_section = false
+    let show_sys = false
+    let show_cpu = false
+    let show_mem = false
+    let show_disk = false
+    let show_net = false
+    let show_pci = false
+    let show_usb = false
+    let show_sensors = false
+    let show_power = false
+    let include_loop = false
+    let root = ""
+    let help = false
+    let version = false
+    let error = ""
+
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i].clone()
+        match a {
+            "--cli" => {}
+            "-h" => { help = true }
+            "--help" => { help = true }
+            "-V" => { version = true }
+            "--version" => { version = true }
+            "-s" => { short = true }
+            "--short" => { short = true }
+            "--json" => { json = true }
+            "--no-color" => { color = false; color_explicit = true }
+            "--color" => { color = true; color_explicit = true }
+            "--include-loop" => { include_loop = true }
+            "--all" => {
+                any_section = true
+                show_sys = true
+                show_cpu = true
+                show_mem = true
+                show_disk = true
+                show_net = true
+                show_pci = true
+                show_usb = true
+                show_sensors = true
+                show_power = true
+            }
+            "--sys" => { any_section = true; show_sys = true }
+            "--cpu" => { any_section = true; show_cpu = true }
+            "--memory" => { any_section = true; show_mem = true }
+            "--mem" => { any_section = true; show_mem = true }
+            "--disk" => { any_section = true; show_disk = true }
+            "--network" => { any_section = true; show_net = true }
+            "--net" => { any_section = true; show_net = true }
+            "--pci" => { any_section = true; show_pci = true }
+            "--usb" => { any_section = true; show_usb = true }
+            "--thermal" => { any_section = true; show_sensors = true }
+            "--sensors" => { any_section = true; show_sensors = true }
+            "--power" => { any_section = true; show_power = true }
+            "--root" => {
+                if i + 1 >= args.len() {
+                    error = "missing value for --root"
+                    break
+                }
+                i += 1
+                root = args[i].clone()
+            }
+            _ => {
+                if a.starts_with("--root=") {
+                    root = (try a.strip_prefix("--root=")).ok() ?? ""
+                } else {
+                    error = "unknown flag: ${a} (try --help)"
+                    break
+                }
+            }
+        }
+        i += 1
+    }
+
+    if !any_section {
+        show_sys = true
+        show_cpu = true
+        show_mem = true
+        show_disk = true
+        show_net = true
+        show_pci = true
+        show_usb = true
+        show_sensors = true
+        show_power = true
+    }
+
+    CliConfig {
+        opts: RenderOptions {
+            short,
+            json,
+            color,
+            show_sys,
+            show_cpu,
+            show_mem,
+            show_disk,
+            show_net,
+            show_pci,
+            show_usb,
+            show_sensors,
+            show_power,
+        },
+        color_explicit,
+        root: root.clone(),
+        include_loop,
+        help,
+        version,
+        error,
+    }
+}
+
+priv fn help_text() -> str {
+    "bhwinfo 0.1.0 - Linux hardware information utility written in Blood\n\nUSAGE:\n  bhwinfo [OPTIONS]\n\nOUTPUT:\n  -s, --short         Compact hwinfo-style summary\n      --json          Emit structured JSON report\n      --ui, --gui     Launch native hardware & sensor UI (default on Windows)\n      --cli           Run in CLI mode even with no arguments\n      --no-color      Disable ANSI color output\n      --include-loop  Include loop block devices\n      --root PATH     Read /proc and /sys relative to PATH\n\nSECTIONS (default: all):\n      --all           Show every hardware section\n      --sys           OS, kernel, uptime, load, DMI/BIOS\n      --cpu           Processor model, topology, cache, features\n      --mem, --memory RAM, swap, buffers, cache, hugepages\n      --disk          Block storage devices and mounts\n      --net, --network Network interfaces, drivers, traffic\n      --pci           PCI bus devices and kernel drivers\n      --usb           USB devices\n      --sensors       Thermal zones, cooling devices, hwmon\n      --power         Batteries and AC adapters\n\nMISC:\n  -h, --help          Show this help message\n  -V, --version       Show version\n"
+}
+
+priv fn write_stdout_status(s: str) -> u8 needs { std.sys.Stdio } {
+    match try std.sys.Stdio.write_out(s) {
+        .Ok(_) => 0,
+        .Err(_) => 1,
+    }
+}
+
+pub fn run_cli() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let args = collect_args()
+    let cfg = parse_args(args)
+    if !cfg.error.is_empty() {
+        match try std.sys.Stdio.write_err_bytes("bhwinfo: ${cfg.error}\n") {
+            .Ok(_) => {}
+            .Err(_) => {}
+        }
+        return 2
+    }
+    if cfg.help {
+        return write_stdout_status(help_text())
+    }
+    if cfg.version {
+        return write_stdout_status("bhwinfo 0.1.0\n")
+    }
+    let report = probe_all(cfg.root, cfg.include_loop)
+    let color = if cfg.color_explicit {
+        cfg.opts.color
+    } else {
+        match std.sys.Env.var("NO_COLOR") {
+            .Some(v) => v.is_empty(),
+            .None => cfg.opts.color,
+        }
+    }
+    let opts = RenderOptions {
+        short: cfg.opts.short,
+        json: cfg.opts.json,
+        color,
+        show_sys: cfg.opts.show_sys,
+        show_cpu: cfg.opts.show_cpu,
+        show_mem: cfg.opts.show_mem,
+        show_disk: cfg.opts.show_disk,
+        show_net: cfg.opts.show_net,
+        show_pci: cfg.opts.show_pci,
+        show_usb: cfg.opts.show_usb,
+        show_sensors: cfg.opts.show_sensors,
+        show_power: cfg.opts.show_power,
+    }
+    let output = render_report(report, opts)
+    write_stdout_status(output)
+}
+
+priv fn run_cli_native() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, WinProbe } {
+    let args = collect_args()
+    let cfg = parse_args(args)
+    if !cfg.error.is_empty() {
+        match try std.sys.Stdio.write_err_bytes("bhwinfo: ${cfg.error}\n") {
+            .Ok(_) => {}
+            .Err(_) => {}
+        }
+        return 2
+    }
+    if cfg.help {
+        return write_stdout_status(help_text())
+    }
+    if cfg.version {
+        return write_stdout_status("bhwinfo 0.1.0\n")
+    }
+    let report = if cfg.root.is_empty() && (std.os.target() is .Windows) {
+        probe_windows()
+    } else {
+        probe_all(cfg.root, cfg.include_loop)
+    }
+    let color = if cfg.color_explicit {
+        cfg.opts.color
+    } else {
+        let env_color = match std.sys.Env.var("NO_COLOR") {
+            .Some(v) => v.is_empty(),
+            .None => cfg.opts.color,
+        }
+        if env_color && (std.os.target() is .Windows) {
+            WinProbe.enable_vt() != 0
+        } else {
+            env_color
+        }
+    }
+    let opts = RenderOptions {
+        short: cfg.opts.short,
+        json: cfg.opts.json,
+        color,
+        show_sys: cfg.opts.show_sys,
+        show_cpu: cfg.opts.show_cpu,
+        show_mem: cfg.opts.show_mem,
+        show_disk: cfg.opts.show_disk,
+        show_net: cfg.opts.show_net,
+        show_pci: cfg.opts.show_pci,
+        show_usb: cfg.opts.show_usb,
+        show_sensors: cfg.opts.show_sensors,
+        show_power: cfg.opts.show_power,
+    }
+    let output = render_report(report, opts)
+    write_stdout_status(output)
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+    provide { bhwinfo.WinProbe, ui.WindowHost } {
+        let args = collect_args()
+        let want_ui = false
+        let force_cli = false
+        let include_loop = false
+        let root = ""
+        let screenshot = ""
+        let start_tab: u64 = 0u64
+        let i: u64 = 0
+        while i < args.len() {
+            let a = args[i].clone()
+            if a == "--ui" || a == "--gui" {
+                want_ui = true
+            } else if a == "--cli" {
+                force_cli = true
+            } else if a == "--include-loop" {
+                include_loop = true
+            } else if a == "--root" && i + 1 < args.len() {
+                i += 1
+                root = args[i].clone()
+            } else if a.starts_with("--root=") {
+                root = (try a.strip_prefix("--root=")).ok() ?? ""
+            } else if a == "--screenshot" && i + 1 < args.len() {
+                i += 1
+                screenshot = args[i].clone()
+                want_ui = true
+            } else if a == "--tab" && i + 1 < args.len() {
+                i += 1
+                start_tab = parse_leading_u64(args[i])
+            }
+            i += 1
+        }
+        let default_ui = args.is_empty() && (std.os.target() is .Windows)
+        let code = if !force_cli && (want_ui || default_ui) {
+            if std.os.target() is .Windows {
+                WinProbe.detach_console_if_standalone()
+            }
+            run_ui(root, include_loop, screenshot, start_tab)
+        } else {
+            run_cli_native()
+        }
+        if code != 0 {
+            std.sys.Process.exit(code)
+        }
+    }
+}

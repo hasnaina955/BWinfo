@@ -1,0 +1,23 @@
+Package {
+    name: "bhwinfo"
+    version: "0.1.0"
+    entry: "bhwinfo.main"
+    deps: [
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.tokens" }
+    ]
+    ffi: .Some { value: Ffi {
+        symbols: ["bhwinfo_win_*"]
+        linux: Link {
+            c_sources: ["win_probe_stubs.c"]
+        }
+        macos: Link {
+            c_sources: ["win_probe_stubs.c"]
+        }
+        windows: Link {
+            c_sources: ["win_probe.c"]
+            c_flags: ["-DWIN32_LEAN_AND_MEAN", "-D_WIN32_WINNT=0x0A00"]
+            libs: ["advapi32", "iphlpapi", "setupapi", "psapi", "pdh", "dxgi"]
+        }
+    } }
+}

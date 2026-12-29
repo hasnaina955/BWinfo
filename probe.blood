@@ -1,0 +1,341 @@
+namespace bhwinfo
+
+priv fn join_root(root: str, path: str) -> str {
+    if root.is_empty() || root == "/" {
+        path.clone()
+    } else {
+        let trimmed = (try root.strip_suffix("/")).ok() ?? root.clone()
+        "${trimmed}${path}"
+    }
+}
+
+priv fn read_trimmed(path: str) -> str needs { std.sys.Fs } {
+    let raw = (try std.sys.Fs.read_text(path)).ok() ?? ""
+    raw.trim()
+}
+
+priv fn list_sorted_names(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let entries = (try std.sys.Fs.list(dir)).ok()
+    match entries {
+        .None => out,
+        .Some(list) => {
+            for e in list {
+                out.push(e.name.clone())
+            }
+            out.sort()
+            out
+        }
+    }
+}
+
+/// Probe OS, kernel, uptime, load average, and DMI/BIOS information.
+pub fn probe_system(root: str) -> SysInfo needs { std.sys.Fs, std.sys.Env } {
+    let using_custom_root = !root.is_empty() && root != "/"
+    let hostname = if using_custom_root {
+        read_trimmed(join_root(root, "/proc/sys/kernel/hostname"))
+    } else {
+        (try std.sys.Env.hostname()).ok() ?? read_trimmed(join_root(root, "/proc/sys/kernel/hostname"))
+    }
+    let os_name = parse_os_release(read_trimmed(join_root(root, "/etc/os-release")))
+    let kernel = read_trimmed(join_root(root, "/proc/version"))
+    let uptime_secs = parse_uptime_secs(read_trimmed(join_root(root, "/proc/uptime")))
+    let load = parse_loadavg(read_trimmed(join_root(root, "/proc/loadavg")))
+    let dmi = join_root(root, "/sys/class/dmi/id")
+    let vendor = read_trimmed("${dmi}/sys_vendor")
+    let product = read_trimmed("${dmi}/product_name")
+    let bios_vendor = read_trimmed("${dmi}/bios_vendor")
+    let bios_version = read_trimmed("${dmi}/bios_version")
+    let bios_date = read_trimmed("${dmi}/bios_date")
+    let board_vendor = read_trimmed("${dmi}/board_vendor")
+    let board_name = read_trimmed("${dmi}/board_name")
+    SysInfo {
+        hostname,
+        os_name,
+        kernel,
+        uptime_secs,
+        load_1: load.0,
+        load_5: load.1,
+        load_15: load.2,
+        vendor,
+        product,
+        bios_vendor,
+        bios_version,
+        bios_date,
+        board_vendor,
+        board_name,
+    }
+}
+
+/// Probe CPU metadata from `/proc/cpuinfo`.
+pub fn probe_cpu(root: str) -> CpuInfo needs { std.sys.Fs } {
+    let text = read_trimmed(join_root(root, "/proc/cpuinfo"))
+    parse_cpuinfo(text)
+}
+
+/// Probe memory and swap totals from `/proc/meminfo`.
+pub fn probe_memory(root: str) -> MemInfo needs { std.sys.Fs } {
+    let text = read_trimmed(join_root(root, "/proc/meminfo"))
+    parse_meminfo(text)
+}
+
+priv fn classify_disk(name: str, rotational: bool) -> str {
+    if name.starts_with("nvme") {
+        "NVMe"
+    } else if name.starts_with("vd") {
+        "VirtIO"
+    } else if name.starts_with("pmem") {
+        "PMEM"
+    } else if name.starts_with("loop") {
+        "Loop"
+    } else if name.starts_with("ram") {
+        "RAM"
+    } else if name.starts_with("mmcblk") {
+        "eMMC/SD"
+    } else if rotational {
+        "HDD"
+    } else {
+        "SSD"
+    }
+}
+
+/// Probe block storage devices from `/sys/class/block` and `/proc/mounts`.
+pub fn probe_disks(root: str, include_loop: bool) -> Vec<DiskInfo> needs { std.sys.Fs } {
+    let out: Vec<DiskInfo> = []
+    let block_dir = join_root(root, "/sys/class/block")
+    let mounts_text = read_trimmed(join_root(root, "/proc/mounts"))
+    let names = list_sorted_names(block_dir)
+    for name in names {
+        if !include_loop && name.starts_with("loop") {
+            continue
+        }
+        let dev_dir = "${block_dir}/${name}"
+        let sectors = parse_leading_u64(read_trimmed("${dev_dir}/size"))
+        let size_bytes = sectors * 512
+        let rot_str = read_trimmed("${dev_dir}/queue/rotational")
+        let rotational = rot_str == "1"
+        let rem_str = read_trimmed("${dev_dir}/removable")
+        let removable = rem_str == "1"
+        let vendor = read_trimmed("${dev_dir}/device/vendor")
+        let model = read_trimmed("${dev_dir}/device/model")
+        let kind = classify_disk(name, rotational)
+        let mounts = parse_mounts_for_dev(mounts_text, name)
+        out.push(DiskInfo {
+            name: name.clone(),
+            kind,
+            size_bytes,
+            rotational,
+            removable,
+            vendor,
+            model,
+            mounts,
+        })
+    }
+    out
+}
+
+/// Probe network interfaces from `/sys/class/net` and `/proc/net/dev`.
+pub fn probe_network(root: str) -> Vec<NetInfo> needs { std.sys.Fs } {
+    let out: Vec<NetInfo> = []
+    let net_dir = join_root(root, "/sys/class/net")
+    let counters = parse_net_dev(read_trimmed(join_root(root, "/proc/net/dev")))
+    let names = list_sorted_names(net_dir)
+    for name in names {
+        let iface_dir = "${net_dir}/${name}"
+        let mac = read_trimmed("${iface_dir}/address")
+        let mtu = parse_leading_u64(read_trimmed("${iface_dir}/mtu"))
+        let state = read_trimmed("${iface_dir}/operstate")
+        let speed_raw = read_trimmed("${iface_dir}/speed")
+        let speed_mbps = if speed_raw.is_empty() || speed_raw == "-1" {
+            ""
+        } else {
+            "${speed_raw} Mb/s"
+        }
+        let uevent = read_trimmed("${iface_dir}/device/uevent")
+        let driver = parse_eq_value(uevent, "DRIVER")
+        let stats_opt = counters.get_view(name)
+        let (rx_bytes, tx_bytes, rx_packets, tx_packets) = match stats_opt {
+            .Some(s) => (s.rx_bytes, s.tx_bytes, s.rx_packets, s.tx_packets),
+            .None => (0u64, 0u64, 0u64, 0u64),
+        }
+        out.push(NetInfo {
+            name: name.clone(),
+            mac,
+            mtu,
+            state,
+            speed_mbps,
+            driver,
+            rx_bytes,
+            tx_bytes,
+            rx_packets,
+            tx_packets,
+        })
+    }
+    out
+}
+
+/// Probe PCI devices from `/sys/bus/pci/devices`.
+pub fn probe_pci(root: str) -> Vec<PciDevice> needs { std.sys.Fs } {
+    let out: Vec<PciDevice> = []
+    let pci_dir = join_root(root, "/sys/bus/pci/devices")
+    let slots = list_sorted_names(pci_dir)
+    for slot in slots {
+        let dev_dir = "${pci_dir}/${slot}"
+        let vendor_raw = read_trimmed("${dev_dir}/vendor")
+        let device_raw = read_trimmed("${dev_dir}/device")
+        let class_raw = read_trimmed("${dev_dir}/class")
+        if vendor_raw.is_empty() && device_raw.is_empty() {
+            continue
+        }
+        let vendor_id = normalize_hex(vendor_raw)
+        let device_id = normalize_hex(device_raw)
+        let class_norm = normalize_hex(class_raw)
+        let class_code = if class_norm.len() == 5 { "0${class_norm}" } else { class_norm }
+        let uevent = read_trimmed("${dev_dir}/uevent")
+        let driver = parse_eq_value(uevent, "DRIVER")
+        let subsys_id = normalize_hex(parse_eq_value(uevent, "PCI_SUBSYS_ID"))
+        out.push(PciDevice {
+            slot: slot.clone(),
+            vendor_id,
+            device_id,
+            class_code,
+            vendor_name: pci_vendor_name(vendor_id),
+            class_name: pci_class_name(class_code),
+            driver,
+            subsys_id,
+        })
+    }
+    out
+}
+
+/// Probe USB devices from `/sys/bus/usb/devices`.
+pub fn probe_usb(root: str) -> Vec<UsbDevice> needs { std.sys.Fs } {
+    let out: Vec<UsbDevice> = []
+    let usb_dir = join_root(root, "/sys/bus/usb/devices")
+    let names = list_sorted_names(usb_dir)
+    for name in names {
+        if name.contains(":") {
+            continue
+        }
+        let dev_dir = "${usb_dir}/${name}"
+        let vendor_raw = read_trimmed("${dev_dir}/idVendor")
+        let product_raw = read_trimmed("${dev_dir}/idProduct")
+        if vendor_raw.is_empty() || product_raw.is_empty() {
+            continue
+        }
+        let manufacturer = read_trimmed("${dev_dir}/manufacturer")
+        let product = read_trimmed("${dev_dir}/product")
+        let speed_raw = read_trimmed("${dev_dir}/speed")
+        let speed = if speed_raw.is_empty() { "" } else { "${speed_raw} Mb/s" }
+        out.push(UsbDevice {
+            bus_id: name.clone(),
+            vendor_id: normalize_hex(vendor_raw),
+            product_id: normalize_hex(product_raw),
+            manufacturer,
+            product,
+            speed,
+        })
+    }
+    out
+}
+
+/// Probe thermal zones, cooling devices, and hwmon sensors.
+pub fn probe_sensors(root: str) -> Vec<SensorInfo> needs { std.sys.Fs } {
+    let out: Vec<SensorInfo> = []
+    let thermal_dir = join_root(root, "/sys/class/thermal")
+    let tnames = list_sorted_names(thermal_dir)
+    for name in tnames {
+        let dir = "${thermal_dir}/${name}"
+        let kind = read_trimmed("${dir}/type")
+        if name.starts_with("thermal_zone") {
+            let temp_raw = read_trimmed("${dir}/temp")
+            let value = if temp_raw.is_empty() {
+                ""
+            } else {
+                format_millidegrees(temp_raw)
+            }
+            if !value.is_empty() {
+                out.push(SensorInfo { name: name.clone(), kind: "thermal", label: kind, value })
+            }
+        } else if name.starts_with("cooling_device") {
+            let cur = read_trimmed("${dir}/cur_state")
+            let max = read_trimmed("${dir}/max_state")
+            let value = if cur.is_empty() && max.is_empty() { "" } else { "${cur}/${max}" }
+            out.push(SensorInfo { name: name.clone(), kind: "cooling", label: kind, value })
+        }
+    }
+    let hwmon_dir = join_root(root, "/sys/class/hwmon")
+    let hnames = list_sorted_names(hwmon_dir)
+    for hname in hnames {
+        let dir = "${hwmon_dir}/${hname}"
+        let chip = read_trimmed("${dir}/name")
+        let files = list_sorted_names(dir)
+        for f in files {
+            if f.starts_with("temp") && f.ends_with("_input") {
+                let prefix = (try f.strip_suffix("_input")).ok() ?? f.clone()
+                let label = read_trimmed("${dir}/${prefix}_label")
+                let val_raw = read_trimmed("${dir}/${f}")
+                if !val_raw.is_empty() {
+                    let display_label = if label.is_empty() { "${chip} ${prefix}" } else { "${chip} ${label}" }
+                    out.push(SensorInfo {
+                        name: "${hname}/${prefix}",
+                        kind: "hwmon-temp",
+                        label: display_label,
+                        value: format_millidegrees(val_raw),
+                    })
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn format_millidegrees(raw: str) -> str {
+    let mc = (try std.num.parse_i64(raw.trim())).ok()
+    match mc {
+        .None => raw.clone(),
+        .Some(v) => {
+            let neg = v < 0
+            let abs_v: u64 = if neg { (0 - v).to_u64() } else { v.to_u64() }
+            let whole = abs_v / 1000
+            let tenth = ((abs_v % 1000) + 50) / 100
+            let sign = if neg { "-" } else { "" }
+            if tenth >= 10 {
+                "${sign}${whole + 1}.0 °C"
+            } else {
+                "${sign}${whole}.${tenth} °C"
+            }
+        }
+    }
+}
+
+/// Probe batteries and AC adapters from `/sys/class/power_supply`.
+pub fn probe_power(root: str) -> Vec<PowerInfo> needs { std.sys.Fs } {
+    let out: Vec<PowerInfo> = []
+    let pdir = join_root(root, "/sys/class/power_supply")
+    let names = list_sorted_names(pdir)
+    for name in names {
+        let dir = "${pdir}/${name}"
+        let kind = read_trimmed("${dir}/type")
+        let status = read_trimmed("${dir}/status")
+        let cap_raw = read_trimmed("${dir}/capacity")
+        let capacity_pct = if cap_raw.is_empty() { "" } else { "${cap_raw}%" }
+        out.push(PowerInfo { name: name.clone(), kind, status, capacity_pct })
+    }
+    out
+}
+
+/// Probe all hardware subsystems into a single `HwReport`.
+pub fn probe_all(root: str, include_loop: bool) -> HwReport needs { std.sys.Fs, std.sys.Env } {
+    HwReport {
+        system: probe_system(root),
+        cpu: probe_cpu(root),
+        memory: probe_memory(root),
+        disks: probe_disks(root, include_loop),
+        network: probe_network(root),
+        pci: probe_pci(root),
+        usb: probe_usb(root),
+        sensors: probe_sensors(root),
+        power: probe_power(root),
+    }
+}

@@ -1,0 +1,227 @@
+namespace bhwinfo
+
+@derive(std.Json, Eq, Show)
+pub struct SysInfo {
+    hostname: str,
+    os_name: str,
+    kernel: str,
+    uptime_secs: u64,
+    load_1: str,
+    load_5: str,
+    load_15: str,
+    vendor: str,
+    product: str,
+    bios_vendor: str,
+    bios_version: str,
+    bios_date: str,
+    board_vendor: str,
+    board_name: str,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct CpuInfo {
+    vendor: str,
+    model: str,
+    family: str,
+    model_num: str,
+    stepping: str,
+    microcode: str,
+    sockets: u64,
+    physical_cores: u64,
+    logical_threads: u64,
+    mhz: str,
+    cache_kb: u64,
+    bogomips: str,
+    address_sizes: str,
+    virtualization: str,
+    flags_count: u64,
+    has_sse4_2: bool,
+    has_aes: bool,
+    has_avx2: bool,
+    has_avx512: bool,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct MemInfo {
+    total_kb: u64,
+    free_kb: u64,
+    available_kb: u64,
+    used_kb: u64,
+    buffers_kb: u64,
+    cached_kb: u64,
+    swap_total_kb: u64,
+    swap_free_kb: u64,
+    swap_used_kb: u64,
+    huge_pages_total: u64,
+    huge_page_size_kb: u64,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct DiskInfo {
+    name: str,
+    kind: str,
+    size_bytes: u64,
+    rotational: bool,
+    removable: bool,
+    vendor: str,
+    model: str,
+    mounts: Vec<str>,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct NetInfo {
+    name: str,
+    mac: str,
+    mtu: u64,
+    state: str,
+    speed_mbps: str,
+    driver: str,
+    rx_bytes: u64,
+    tx_bytes: u64,
+    rx_packets: u64,
+    tx_packets: u64,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct PciDevice {
+    slot: str,
+    vendor_id: str,
+    device_id: str,
+    class_code: str,
+    vendor_name: str,
+    class_name: str,
+    driver: str,
+    subsys_id: str,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct UsbDevice {
+    bus_id: str,
+    vendor_id: str,
+    product_id: str,
+    manufacturer: str,
+    product: str,
+    speed: str,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct SensorInfo {
+    name: str,
+    kind: str,
+    label: str,
+    value: str,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct PowerInfo {
+    name: str,
+    kind: str,
+    status: str,
+    capacity_pct: str,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct HwReport {
+    system: SysInfo,
+    cpu: CpuInfo,
+    memory: MemInfo,
+    disks: Vec<DiskInfo>,
+    network: Vec<NetInfo>,
+    pci: Vec<PciDevice>,
+    usb: Vec<UsbDevice>,
+    sensors: Vec<SensorInfo>,
+    power: Vec<PowerInfo>,
+}
+
+/// Format a byte count into a human-readable IEC unit string (e.g. "15.6 GiB").
+pub fn format_bytes(bytes: u64) -> str {
+    let kib: u64 = 1024
+    let mib: u64 = kib * 1024
+    let gib: u64 = mib * 1024
+    let tib: u64 = gib * 1024
+    if bytes >= tib {
+        format_scaled_u64(bytes, tib, "TiB")
+    } else if bytes >= gib {
+        format_scaled_u64(bytes, gib, "GiB")
+    } else if bytes >= mib {
+        format_scaled_u64(bytes, mib, "MiB")
+    } else if bytes >= kib {
+        format_scaled_u64(bytes, kib, "KiB")
+    } else {
+        "${bytes} B"
+    }
+}
+
+/// Format a KiB count into a human-readable IEC unit string.
+pub fn format_kib(kb: u64) -> str {
+    let mib_kb: u64 = 1024
+    let gib_kb: u64 = mib_kb * 1024
+    let tib_kb: u64 = gib_kb * 1024
+    if kb >= tib_kb {
+        format_scaled_u64(kb, tib_kb, "TiB")
+    } else if kb >= gib_kb {
+        format_scaled_u64(kb, gib_kb, "GiB")
+    } else if kb >= mib_kb {
+        format_scaled_u64(kb, mib_kb, "MiB")
+    } else {
+        "${kb} KiB"
+    }
+}
+
+/// Format `num / unit` with one decimal digit (rounded to nearest tenth).
+priv fn format_scaled_u64(num: u64, unit: u64, suffix: str) -> str {
+    let whole = num / unit
+    let rem = num % unit
+    let tenths = ((rem * 10) + (unit / 2)) / unit
+    if tenths >= 10 {
+        "${whole + 1}.0 $suffix"
+    } else {
+        "${whole}.${tenths} $suffix"
+    }
+}
+
+/// Format uptime seconds into e.g. "2d 4h 15m 9s" or "18m 32s".
+pub fn format_uptime(secs: u64) -> str {
+    let days = secs / 86400
+    let rem1 = secs % 86400
+    let hours = rem1 / 3600
+    let rem2 = rem1 % 3600
+    let mins = rem2 / 60
+    let s = rem2 % 60
+    let b = std.text.Builder.from_str("")
+    if days > 0 {
+        b.push_u64(days)
+        b.push_str("d ")
+    }
+    if days > 0 || hours > 0 {
+        b.push_u64(hours)
+        b.push_str("h ")
+    }
+    if days > 0 || hours > 0 || mins > 0 {
+        b.push_u64(mins)
+        b.push_str("m ")
+    }
+    b.push_u64(s)
+    b.push_str("s")
+    b.finish()
+}
+
+/// Format a percentage `part / total` with one decimal digit.
+pub fn format_pct(part: u64, total: u64) -> str {
+    if total == 0 {
+        return "0.0%"
+    }
+    let whole = (part * 100) / total
+    let rem = (part * 100) % total
+    let tenths = ((rem * 10) + (total / 2)) / total
+    if tenths >= 10 {
+        "${whole + 1}.0%"
+    } else {
+        "${whole}.${tenths}%"
+    }
+}
+
+/// Format a disk/hardware line or fallback placeholder for empty strings.
+pub fn or_unknown(s: str) -> str {
+    if s.is_empty() { "unknown" } else { s.clone() }
+}

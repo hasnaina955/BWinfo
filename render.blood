@@ -1,0 +1,454 @@
+namespace bhwinfo
+
+@derive(Copy)
+pub struct RenderOptions {
+    short: bool,
+    json: bool,
+    color: bool,
+    show_sys: bool,
+    show_cpu: bool,
+    show_mem: bool,
+    show_disk: bool,
+    show_net: bool,
+    show_pci: bool,
+    show_usb: bool,
+    show_sensors: bool,
+    show_power: bool,
+}
+
+priv fn c_hdr(opts: RenderOptions, text: str) -> str {
+    if opts.color {
+        "\x1b[1;36m${text}\x1b[0m"
+    } else {
+        text.clone()
+    }
+}
+
+priv fn c_key(opts: RenderOptions, text: str) -> str {
+    if opts.color {
+        "\x1b[1m${text}\x1b[0m"
+    } else {
+        text.clone()
+    }
+}
+
+priv fn c_dim(opts: RenderOptions, text: str) -> str {
+    if opts.color {
+        "\x1b[2m${text}\x1b[0m"
+    } else {
+        text.clone()
+    }
+}
+
+priv fn push_kv(mut b: std.text.Builder, opts: RenderOptions, key: str, value: str) {
+    b.push_str("  ")
+    b.push_str(c_key(opts, key))
+    b.push_str(": ")
+    b.push_str(value)
+    b.push_str("\n")
+}
+
+/// Render an `HwReport` according to the selected format and section flags.
+pub fn render_report(report: HwReport, opts: RenderOptions) -> str {
+    if opts.json {
+        return "${std.json.encode_pretty(report)}\n"
+    }
+    if opts.short {
+        return render_short(report, opts)
+    }
+    render_full(report, opts)
+}
+
+priv fn render_short(report: HwReport, opts: RenderOptions) -> str {
+    let b = std.text.Builder.from_str("")
+    if opts.show_sys {
+        b.push_str(c_hdr(opts, "system:"))
+        b.push_str("\n  ")
+        b.push_str(or_unknown(report.system.hostname))
+        if !report.system.os_name.is_empty() {
+            b.push_str("  |  ")
+            b.push_str(report.system.os_name)
+        }
+        if !report.system.vendor.is_empty() || !report.system.product.is_empty() {
+            b.push_str("  |  ")
+            b.push_str(report.system.vendor)
+            if !report.system.product.is_empty() {
+                b.push_str(" ")
+                b.push_str(report.system.product)
+            }
+        }
+        b.push_str("\n")
+    }
+    if opts.show_cpu {
+        b.push_str(c_hdr(opts, "cpu:"))
+        b.push_str("\n  ")
+        b.push_str(or_unknown(report.cpu.model))
+        b.push_str("  (")
+        b.push_u64(report.cpu.physical_cores)
+        b.push_str("c/")
+        b.push_u64(report.cpu.logical_threads)
+        b.push_str("t")
+        if !report.cpu.mhz.is_empty() {
+            b.push_str(", ")
+            b.push_str(report.cpu.mhz)
+            b.push_str(" MHz")
+        }
+        b.push_str(")\n")
+    }
+    if opts.show_mem {
+        b.push_str(c_hdr(opts, "memory:"))
+        b.push_str("\n  ")
+        b.push_str(format_kib(report.memory.used_kb))
+        b.push_str(" / ")
+        b.push_str(format_kib(report.memory.total_kb))
+        b.push_str(" used (")
+        b.push_str(format_pct(report.memory.used_kb, report.memory.total_kb))
+        b.push_str("), ")
+        b.push_str(format_kib(report.memory.available_kb))
+        b.push_str(" available\n")
+    }
+    if opts.show_disk && !report.disks.is_empty() {
+        b.push_str(c_hdr(opts, "disk:"))
+        b.push_str("\n")
+        for d in report.disks {
+            let label = if d.name.starts_with("PhysicalDrive") { d.name.clone() } else { "/dev/${d.name}" }
+            b.push_str("  ")
+            b.push_str(label)
+            b.push_str("  [")
+            b.push_str(d.kind)
+            b.push_str("]  ")
+            b.push_str(format_bytes(d.size_bytes))
+            if !d.model.is_empty() {
+                b.push_str("  ")
+                b.push_str(d.model)
+            }
+            b.push_str("\n")
+        }
+    }
+    if opts.show_net && !report.network.is_empty() {
+        b.push_str(c_hdr(opts, "network:"))
+        b.push_str("\n")
+        for n in report.network {
+            b.push_str("  ")
+            b.push_str(n.name)
+            b.push_str("  [")
+            b.push_str(or_unknown(n.state))
+            b.push_str("]")
+            if !n.driver.is_empty() {
+                b.push_str("  ")
+                b.push_str(n.driver)
+            }
+            if !n.mac.is_empty() {
+                b.push_str("  ")
+                b.push_str(n.mac)
+            }
+            b.push_str("\n")
+        }
+    }
+    if opts.show_pci && !report.pci.is_empty() {
+        b.push_str(c_hdr(opts, "pci:"))
+        b.push_str("\n")
+        for p in report.pci {
+            b.push_str("  ")
+            b.push_str(p.slot)
+            b.push_str("  ")
+            b.push_str(p.class_name)
+            b.push_str(": ")
+            b.push_str(p.vendor_name)
+            b.push_str(" [")
+            b.push_str(p.vendor_id)
+            b.push_str(":")
+            b.push_str(p.device_id)
+            b.push_str("]")
+            if !p.driver.is_empty() {
+                b.push_str(" (")
+                b.push_str(p.driver)
+                b.push_str(")")
+            }
+            b.push_str("\n")
+        }
+    }
+    if opts.show_usb && !report.usb.is_empty() {
+        b.push_str(c_hdr(opts, "usb:"))
+        b.push_str("\n")
+        for u in report.usb {
+            b.push_str("  ")
+            b.push_str(u.bus_id)
+            b.push_str("  [")
+            b.push_str(u.vendor_id)
+            b.push_str(":")
+            b.push_str(u.product_id)
+            b.push_str("]  ")
+            b.push_str(u.manufacturer)
+            if !u.product.is_empty() {
+                b.push_str(" ")
+                b.push_str(u.product)
+            }
+            b.push_str("\n")
+        }
+    }
+    if opts.show_sensors && !report.sensors.is_empty() {
+        b.push_str(c_hdr(opts, "sensors:"))
+        b.push_str("\n")
+        for s in report.sensors {
+            b.push_str("  ")
+            b.push_str(s.name)
+            b.push_str("  ")
+            b.push_str(or_unknown(s.label))
+            b.push_str(": ")
+            b.push_str(or_unknown(s.value))
+            b.push_str("\n")
+        }
+    }
+    if opts.show_power && !report.power.is_empty() {
+        b.push_str(c_hdr(opts, "power:"))
+        b.push_str("\n")
+        for pw in report.power {
+            b.push_str("  ")
+            b.push_str(pw.name)
+            b.push_str("  [")
+            b.push_str(or_unknown(pw.kind))
+            b.push_str("]  ")
+            b.push_str(or_unknown(pw.status))
+            if !pw.capacity_pct.is_empty() {
+                b.push_str("  ")
+                b.push_str(pw.capacity_pct)
+            }
+            b.push_str("\n")
+        }
+    }
+    b.finish()
+}
+
+priv fn render_full(report: HwReport, opts: RenderOptions) -> str {
+    let b = std.text.Builder.from_str("")
+    let div = c_dim(opts, "------------------------------------------------------------")
+
+    if opts.show_sys {
+        let s = report.system
+        b.push_str(c_hdr(opts, "== System =="))
+        b.push_str("\n")
+        push_kv(mut b, opts, "Hostname", or_unknown(s.hostname))
+        if !s.os_name.is_empty() {
+            push_kv(mut b, opts, "OS", s.os_name)
+        }
+        if !s.kernel.is_empty() {
+            push_kv(mut b, opts, "Kernel", s.kernel)
+        }
+        push_kv(mut b, opts, "Uptime", format_uptime(s.uptime_secs))
+        push_kv(mut b, opts, "Load Avg", "${s.load_1}, ${s.load_5}, ${s.load_15}")
+        if !s.vendor.is_empty() || !s.product.is_empty() {
+            push_kv(mut b, opts, "Vendor / Model", "${or_unknown(s.vendor)} ${s.product}".trim())
+        }
+        if !s.board_vendor.is_empty() || !s.board_name.is_empty() {
+            push_kv(mut b, opts, "Board", "${s.board_vendor} ${s.board_name}".trim())
+        }
+        if !s.bios_vendor.is_empty() || !s.bios_version.is_empty() {
+            let bios_line = if s.bios_date.is_empty() {
+                "${s.bios_vendor} ${s.bios_version}".trim()
+            } else {
+                "${s.bios_vendor} ${s.bios_version} (${s.bios_date})".trim()
+            }
+            push_kv(mut b, opts, "BIOS", bios_line)
+        }
+        b.push_str("\n")
+    }
+
+    if opts.show_cpu {
+        let c = report.cpu
+        b.push_str(c_hdr(opts, "== CPU =="))
+        b.push_str("\n")
+        push_kv(mut b, opts, "Model", or_unknown(c.model))
+        if !c.vendor.is_empty() {
+            push_kv(mut b, opts, "Vendor", c.vendor)
+        }
+        push_kv(mut b, opts, "Topology", "${c.sockets} socket(s), ${c.physical_cores} core(s), ${c.logical_threads} thread(s)")
+        if !c.family.is_empty() || !c.model_num.is_empty() || !c.stepping.is_empty() {
+            push_kv(mut b, opts, "Family/Model/Step", "${c.family} / ${c.model_num} / ${c.stepping}")
+        }
+        if !c.mhz.is_empty() {
+            push_kv(mut b, opts, "Frequency", "${c.mhz} MHz")
+        }
+        if c.cache_kb > 0 {
+            push_kv(mut b, opts, "Cache", format_kib(c.cache_kb))
+        }
+        if !c.bogomips.is_empty() {
+            push_kv(mut b, opts, "BogoMIPS", c.bogomips)
+        }
+        if !c.microcode.is_empty() {
+            push_kv(mut b, opts, "Microcode", c.microcode)
+        }
+        if !c.address_sizes.is_empty() {
+            push_kv(mut b, opts, "Address Sizes", c.address_sizes)
+        }
+        if !c.virtualization.is_empty() {
+            push_kv(mut b, opts, "Virtualization", c.virtualization)
+        }
+        let features: Vec<str> = []
+        if c.has_sse4_2 { features.push("SSE4.2") }
+        if c.has_aes { features.push("AES-NI") }
+        if c.has_avx2 { features.push("AVX2") }
+        if c.has_avx512 { features.push("AVX-512") }
+        let feat_str = if features.is_empty() {
+            "${c.flags_count} flags"
+        } else {
+            "${join_str(features, ", ")} (${c.flags_count} total flags)"
+        }
+        push_kv(mut b, opts, "Features", feat_str)
+        b.push_str("\n")
+    }
+
+    if opts.show_mem {
+        let m = report.memory
+        b.push_str(c_hdr(opts, "== Memory =="))
+        b.push_str("\n")
+        push_kv(mut b, opts, "Total", format_kib(m.total_kb))
+        push_kv(mut b, opts, "Used", "${format_kib(m.used_kb)} (${format_pct(m.used_kb, m.total_kb)})")
+        push_kv(mut b, opts, "Available", format_kib(m.available_kb))
+        push_kv(mut b, opts, "Free", format_kib(m.free_kb))
+        push_kv(mut b, opts, "Buffers / Cached", "${format_kib(m.buffers_kb)} / ${format_kib(m.cached_kb)}")
+        if m.swap_total_kb > 0 {
+            push_kv(mut b, opts, "Swap", "${format_kib(m.swap_used_kb)} / ${format_kib(m.swap_total_kb)} used")
+        } else {
+            push_kv(mut b, opts, "Swap", "disabled (0 B)")
+        }
+        if m.huge_pages_total > 0 {
+            push_kv(mut b, opts, "HugePages", "${m.huge_pages_total} x ${format_kib(m.huge_page_size_kb)}")
+        }
+        b.push_str("\n")
+    }
+
+    if opts.show_disk {
+        b.push_str(c_hdr(opts, "== Storage (${report.disks.len()}) =="))
+        b.push_str("\n")
+        if report.disks.is_empty() {
+            b.push_str("  (no block devices found)\n")
+        }
+        for d in report.disks {
+            let label = if d.name.starts_with("PhysicalDrive") { d.name.clone() } else { "/dev/${d.name}" }
+            b.push_str("  ")
+            b.push_str(c_key(opts, label))
+            b.push_str("  [${d.kind}]  ${format_bytes(d.size_bytes)}")
+            if d.removable {
+                b.push_str("  removable")
+            }
+            b.push_str("\n")
+            if !d.vendor.is_empty() || !d.model.is_empty() {
+                let vm = if d.vendor.is_empty() {
+                    d.model.clone()
+                } else if d.model.is_empty() {
+                    d.vendor.clone()
+                } else {
+                    "${d.vendor} ${d.model}"
+                }
+                b.push_str("    vendor/model: ${vm}\n")
+            }
+            if !d.mounts.is_empty() {
+                b.push_str("    mounts: ${join_str(d.mounts, ", ")}\n")
+            }
+        }
+        b.push_str("\n")
+    }
+
+    if opts.show_net {
+        b.push_str(c_hdr(opts, "== Network (${report.network.len()}) =="))
+        b.push_str("\n")
+        if report.network.is_empty() {
+            b.push_str("  (no network interfaces found)\n")
+        }
+        for n in report.network {
+            b.push_str("  ")
+            b.push_str(c_key(opts, n.name))
+            b.push_str("  [${or_unknown(n.state)}]  MTU ${n.mtu}")
+            if !n.speed_mbps.is_empty() {
+                b.push_str("  ${n.speed_mbps}")
+            }
+            b.push_str("\n")
+            let meta = "    mac: ${or_unknown(n.mac)}"
+            if !n.driver.is_empty() {
+                meta.push("  driver: ${n.driver}")
+            }
+            b.push_str(meta)
+            b.push_str("\n")
+            b.push_str("    rx: ${format_bytes(n.rx_bytes)} (${n.rx_packets} pkts)  tx: ${format_bytes(n.tx_bytes)} (${n.tx_packets} pkts)\n")
+        }
+        b.push_str("\n")
+    }
+
+    if opts.show_pci {
+        b.push_str(c_hdr(opts, "== PCI Devices (${report.pci.len()}) =="))
+        b.push_str("\n")
+        if report.pci.is_empty() {
+            b.push_str("  (no PCI devices found)\n")
+        }
+        for p in report.pci {
+            b.push_str("  ")
+            b.push_str(c_key(opts, p.slot))
+            b.push_str("  ${p.class_name} [${p.class_code}]\n")
+            b.push_str("    ${p.vendor_name} [${p.vendor_id}:${p.device_id}]")
+            if !p.driver.is_empty() {
+                b.push_str("  driver: ${p.driver}")
+            }
+            if !p.subsys_id.is_empty() {
+                b.push_str("  subsys: ${p.subsys_id}")
+            }
+            b.push_str("\n")
+        }
+        b.push_str("\n")
+    }
+
+    if opts.show_usb && !report.usb.is_empty() {
+        b.push_str(c_hdr(opts, "== USB Devices (${report.usb.len()}) =="))
+        b.push_str("\n")
+        for u in report.usb {
+            b.push_str("  ")
+            b.push_str(c_key(opts, u.bus_id))
+            b.push_str("  [${u.vendor_id}:${u.product_id}]  ${u.manufacturer} ${u.product}")
+            if !u.speed.is_empty() {
+                b.push_str(" (${u.speed})")
+            }
+            b.push_str("\n")
+        }
+        b.push_str("\n")
+    }
+
+    if opts.show_sensors && !report.sensors.is_empty() {
+        b.push_str(c_hdr(opts, "== Sensors & Thermal (${report.sensors.len()}) =="))
+        b.push_str("\n")
+        for s in report.sensors {
+            b.push_str("  ")
+            b.push_str(c_key(opts, s.name))
+            b.push_str("  [${s.kind}]  ${or_unknown(s.label)}: ${or_unknown(s.value)}\n")
+        }
+        b.push_str("\n")
+    }
+
+    if opts.show_power && !report.power.is_empty() {
+        b.push_str(c_hdr(opts, "== Power Supplies (${report.power.len()}) =="))
+        b.push_str("\n")
+        for pw in report.power {
+            b.push_str("  ")
+            b.push_str(c_key(opts, pw.name))
+            b.push_str("  [${or_unknown(pw.kind)}]  ${or_unknown(pw.status)}")
+            if !pw.capacity_pct.is_empty() {
+                b.push_str("  ${pw.capacity_pct}")
+            }
+            b.push_str("\n")
+        }
+        b.push_str("\n")
+    }
+
+    let _ = div
+    b.finish()
+}
+
+pub fn join_str(items: Vec<str>, sep: str) -> str {
+    let b = std.text.Builder.from_str("")
+    for i in 0u64..items.len() {
+        if i > 0 {
+            b.push_str(sep)
+        }
+        b.push_str(items[i])
+    }
+    b.finish()
+}
