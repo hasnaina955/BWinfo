@@ -1,0 +1,88 @@
+namespace bhwinfo
+
+test "dashboard alert events count threshold crossings and reset with the current sample" {
+    let report = empty_hw_report()
+    report.sensors = [
+        SensorInfo { name: "cpu", kind: "cpu-load", label: "CPU", value: "98.0%" },
+        SensorInfo { name: "board", kind: "thermal", label: "Board", value: "84.8 °C" },
+        SensorInfo { name: "crit", kind: "thermal-limit", label: "Limit", value: "100.0 °C" },
+    ]
+    let state = dashboard_state(move report, 5u64, false)
+    record_readings(mut state)
+    record_readings(mut state)
+    assert alert_count(state) == 1
+    assert state.spikes[1] == 1
+    assert state.peaks[0] > 84.7 && state.peaks[0] < 84.9
+    handle_ui(mut state, .ChangeLimit { index: 0, raise: false })
+    assert alert_count(state) == 2
+    state.report.sensors[0].value = "50%"
+    record_readings(mut state)
+    state.report.sensors[0].value = "97%"
+    record_readings(mut state)
+    assert state.spikes[1] == 2
+    handle_ui(mut state, .ResetSession)
+    assert state.spikes[1] == 1
+    assert state.peaks[1] == 97.0
+    assert state.cpu_hist.len() == 1
+}
+
+test "dashboard pins use sensor identity, sorts are numeric and missing readings preserve statistics" {
+    let report = empty_hw_report()
+    report.sensors = [
+        SensorInfo { name: "cpu", kind: "cpu-clock", label: "Clock", value: "800 MHz" },
+        SensorInfo { name: "cpu", kind: "cpu-load", label: "CPU", value: "9%" },
+    ]
+    let state = dashboard_state(move report, 1u64, false)
+    record_readings(mut state)
+    handle_ui(mut state, .TogglePin { index: 0 })
+    handle_ui(mut state, .SetSort { column: 1 })
+    assert sensor_rows(state)[0] == 0
+    handle_ui(mut state, .SetSort { column: 1 })
+    assert sensor_rows(state)[0] == 1
+    state.report.sensors = [
+        SensorInfo { name: "cpu", kind: "cpu-load", label: "CPU", value: "N/A" },
+        SensorInfo { name: "cpu", kind: "cpu-clock", label: "Clock", value: "1200 MHz" },
+    ]
+    record_readings(mut state)
+    handle_ui(mut state, .SelectSensorFilter { filter: 6 })
+    assert sensor_rows(state).len() == 1
+    assert sensor_rows(state)[0] == 1
+    assert state.sensor_stats.get("cpu:cpu-clock")?.mean == 1000.0
+    assert state.sensor_stats.get("cpu:cpu-load")?.count == 1
+}
+
+test "dashboard controls and both themes lay out at minimum window size" {
+    let report = empty_hw_report()
+    let state = dashboard_state(move report, 0, false)
+    record_readings(mut state)
+    let scene = ui.Scene.new<UiMsg>(960.0, 620.0)
+    let shell = ui.FakeShell {}
+    for i in 0u64..6u64 {
+        handle_ui(mut state, .SelectTab { index: i })
+        handle_ui(mut state, .ToggleLight)
+        scene.invalidate()
+        let kind = scene.step_with(state, mut shell, ui.OutlineText {}, draw_ui)
+        assert !(kind is ui.engine.FrameKind.Idle)
+    }
+    handle_ui(mut state, .ToggleAuto)
+    assert !state.auto_refresh
+    handle_ui(mut state, .CycleInterval)
+    assert state.interval_ms == 3000
+}
+
+test "drive capacity excludes partitions and virtual volumes while retaining their rows" {
+    provide { std.sys.MemFs } {
+        write_mock("/test/sys/class/block/nvme0n1/size", "4096")?
+        write_mock("/test/sys/class/block/nvme0n1p1/size", "3072")?
+        write_mock("/test/sys/class/block/nvme0n1p1/partition", "1")?
+        write_mock("/test/sys/class/block/dm-0/size", "2048")?
+        write_mock("/test/sys/class/block/ram0/size", "8192")?
+        write_mock("/test/proc/mounts", "/dev/nvme0n1p1 /home ext4 rw 0 0\n")?
+        let disks = probe_disks("/test", false)
+        assert disks.len() == 4
+        assert disks[0].kind == "Volume" && disks[2].kind == "Partition"
+        assert disks[1].mounts[0] == "/home" && disks[2].mounts[0] == "/home"
+        let (total, largest) = storage_sizes(disks)
+        assert total == 2097152 && largest == 4194304
+    }
+}

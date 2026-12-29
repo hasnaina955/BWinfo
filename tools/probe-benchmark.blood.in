@@ -1,0 +1,36 @@
+namespace bhwinfo
+
+pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } {
+    let report = probe_all("", false)
+    let previous = live_sample("", std.sys.Clock.now())
+    let inventory: Vec<u64> = []
+    let live: Vec<u64> = []
+    let summary: Vec<u64> = []
+    let opts = RenderOptions {
+        short: true, json: false, color: false,
+        show_sys: false, show_cpu: false, show_mem: true,
+        show_disk: false, show_net: false, show_pci: false,
+        show_usb: false, show_sensors: false, show_power: false,
+    }
+    for i in 0u64..101u64 {
+        let start = std.sys.Clock.now()
+        report = probe_all("", false)
+        let t1 = std.sys.Clock.now()
+        refresh_monitored(mut report, "", mut previous, t1)
+        let t2 = std.sys.Clock.now()
+        let mem = probe_sections("", false, opts)
+        let t3 = std.sys.Clock.now()
+        if mem.memory.total_kb == 0 { std.sys.Stdio.eprintln("Unexpected empty memory report") }
+        if i > 0 {
+            inventory.push(t1 - start)
+            live.push(t2 - t1)
+            summary.push(t3 - t2)
+        }
+    }
+    inventory.sort()
+    live.sort()
+    summary.sort()
+    std.sys.Stdio.eprintln("n=100 medians (ns) full=${inventory[50]} monitored=${live[50]} mem=${summary[50]}")
+    std.sys.Stdio.eprintln("p95 (ns) full=${inventory[94]} monitored=${live[94]} mem=${summary[94]}")
+    std.sys.Stdio.eprintln("devices disk=${report.disks.len()} network=${report.network.len()} sensors=${report.sensors.len()} cpu=${report.cpu.logical_threads}")
+}

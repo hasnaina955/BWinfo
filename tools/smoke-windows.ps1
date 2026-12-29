@@ -1,0 +1,68 @@
+#requires -Version 7.0
+<#
+Runs a local functional check with ordinary user privileges. No devices are
+modified. The only files written are temporary captures in a private subfolder.
+#>
+[CmdletBinding()]
+param([string] $Exe = (Join-Path $PSScriptRoot '..' 'bhwinfo.exe'))
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$Exe = (Resolve-Path -LiteralPath $Exe).ProviderPath
+$dir = Join-Path ([IO.Path]::GetTempPath()) ('bhwinfo-test-' + [guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($dir)
+
+function Invoke-BhwinfoCheck([string[]] $Options, [int] $Expected = 0) {
+    $run = [Diagnostics.Process]::new()
+    $run.StartInfo.FileName = $Exe
+    $run.StartInfo.UseShellExecute = $false
+    $run.StartInfo.RedirectStandardOutput = $true
+    $run.StartInfo.RedirectStandardError = $true
+    $run.StartInfo.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $run.StartInfo.ArgumentList.Add('--cli')
+    foreach ($arg in $Options) { $run.StartInfo.ArgumentList.Add($arg) }
+    try {
+        [void]$run.Start()
+        $stdout = $run.StandardOutput.ReadToEndAsync()
+        $stderr = $run.StandardError.ReadToEndAsync()
+        if (!$run.WaitForExit(60000)) {
+            $run.Kill()
+            throw "Timed out running $Options"
+        }
+        if ($run.ExitCode -ne $Expected) { throw "Failed $Options with exit $($run.ExitCode) $($stderr.Result)" }
+        return $stdout.Result
+    } finally { $run.Dispose() }
+}
+
+try {
+    $version = (Invoke-BhwinfoCheck @('--version')).Trim()
+    if ($version -notmatch '^bhwinfo ') { throw 'Unexpected version output.' }
+    $null = Invoke-BhwinfoCheck @('--bad-option') 2
+    $json = Invoke-BhwinfoCheck @('--json')
+    $report = $json | ConvertFrom-Json
+    foreach ($key in 'system','cpu','memory','network','disks','power','sensors','usb','pci') {
+        if ($null -eq $report.PSObject.Properties[$key]) { throw "Missing section $key" }
+    }
+    if ($report.cpu.logical_threads -lt 1 -or $report.memory.total_kb -lt 1) { throw 'CPU or memory unavailable.' }
+    $file = Join-Path $dir 'latest.json'
+    $lines = (Invoke-BhwinfoCheck @('--ndjson','--watch','125','--count','2','--publish',$file)).Trim() -split '\r?\n'
+    if ($lines.Count -ne 2) { throw 'Expected two NDJSON reports.' }
+    $last = $lines[1] | ConvertFrom-Json
+    $snapshot = [IO.File]::ReadAllText($file) | ConvertFrom-Json
+    if ($last.sample -ne 2 -or $snapshot.memory.used_kb -ne $last.report.memory.used_kb) { throw 'Snapshot mismatch.' }
+    $null = Invoke-BhwinfoCheck @('--diff',$file)
+    $csv = @(Invoke-BhwinfoCheck @('--csv','--mem') | ConvertFrom-Csv)
+    if ($csv.Count -lt 1) { throw 'No memory CSV rows.' }
+    [xml] $xml = Invoke-BhwinfoCheck @('--xml')
+    if (!$xml.DocumentElement) { throw 'XML document missing.' }
+    if ((Invoke-BhwinfoCheck @('--html')) -notmatch '<html') { throw 'HTML document missing.' }
+    [pscustomobject]@{
+        Outcome = 'PASS'
+        Build = $version
+        SHA256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $Exe).Hash
+        LogicalProcessors = $report.cpu.logical_threads
+        Sensors = @($report.sensors).Count
+        MemoryKiB = $report.memory.total_kb
+    }
+} finally {
+    if ([IO.Directory]::Exists($dir)) { [IO.Directory]::Delete($dir, $true) }
+}

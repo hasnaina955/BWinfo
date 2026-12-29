@@ -1,0 +1,64 @@
+namespace bhwinfo
+
+// Keep each trace on the same 0–100% scale even if the last sample is unavailable.
+priv fn overlay_channel(mut v: ui.View<UiMsg>, p: Pal, label: str, value: str, history: Vec<f32>, ink: ui.Color) {
+    let name_style = label_style(mut v, 11.0, ui.FACE_MONO, p.muted)
+    let number_style = label_style(mut v, 22.0, ui.FACE_SEMIBOLD, p.text)
+    v.col(label, ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+        v.text("name", label, name_style)
+        v.text("number", if value.is_empty() { "—" } else { value.clone() }, number_style)
+        v.canvas("history", ui.Size { w: 112.0, h: 36.0 }) { mut c, _ =>
+            let grid = ui.canvas.StrokeStyle { width: 1.0, ink: p.hair_hi }
+            line(mut c, grid, 0.0, 34.0, 112.0, 34.0)
+            if !value.is_empty() && !history.is_empty() {
+                let step = 110.0 / (HISTORY_CAP - 1).to_f32()
+                let pen = ui.canvas.StrokeStyle { width: 1.8, ink, caps: ui.CAP_ROUND }
+                let x = 111.0 - step * (history.len() - 1).to_f32()
+                let y = 33.0 - history[0] * 30.0
+                for i in 1u64..history.len() {
+                    let next_y = 33.0 - history[i] * 30.0
+                    line(mut c, pen, x, y, x + step, next_y)
+                    x += step
+                    y = next_y
+                }
+                let dot = ui.canvas.StrokeStyle { width: 4.0, ink, caps: ui.CAP_ROUND }
+                line(mut c, dot, x - 0.2, y, x, y)
+            }
+        }
+    }
+}
+
+priv fn draw_overlay(s: UiState, mut v: ui.View<UiMsg>) {
+    let p = blood_pal(s.light)
+    let bg = v.style(ui.Style.plain().with_bg(p.bg))
+    let name = label_style(mut v, 16.0, ui.FACE_BOLD, p.text)
+    let status = label_style(mut v, 11.0, ui.FACE_MONO, p.muted)
+    let ram = if s.report.memory.total_kb == 0 { "" } else { format_pct(s.report.memory.used_kb, s.report.memory.total_kb) }
+    let cpu = find_sensor_value(s.report.sensors, "cpu-load", "")
+    let gpu = find_sensor_value(s.report.sensors, "gpu-load", "")
+    if s.duration > 0 { v.key(ui.KeyIn.Char { ch: 110u32 }, ui.Mods {}, UiMsg.StepRecording) }
+    v.key(ui.KeyIn.Space, ui.Mods {}, UiMsg.ToggleAuto)
+    v.key(ui.KeyIn.Char { ch: 116u32 }, ui.Mods {}, UiMsg.ToggleLight)
+    v.key(ui.KeyIn.Char { ch: 114u32 }, ui.Mods {}, UiMsg.Refresh)
+    v.col("overlay", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(16.0, 12.0), gap: 9.0, style: bg }) { mut v =>
+        v.row("header", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
+            glyph(mut v, 1, p.crimson)
+            v.text("brand", "bhwinfo", name)
+            v.row("control", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .End, gap: 8.0 }) { mut v =>
+                v.text("mode", if s.duration > 0 { "REPLAY" } else if !s.auto_refresh { "PAUSED" } else if s.custom_root { "OFFLINE" } else { "LIVE" }, status)
+                ui.kit.switch_compact(mut v, "auto", "", s.auto_refresh, UiMsg.ToggleAuto, active_theme(s.light))
+            }
+        }
+        hairline_h(mut v, "line", p)
+        v.row("channels", ui.Box { w: .Fill, h: .Hug, gap: 16.0 }) { mut v =>
+            overlay_channel(mut v, p, "CPU", cpu, s.cpu_hist, p.crimson)
+            overlay_channel(mut v, p, "GPU", gpu, s.gpu_hist, p.ok)
+            overlay_channel(mut v, p, "RAM", ram, s.mem_hist, p.link)
+        }
+        let thermal = hottest(s.report.sensors)
+        v.row("footer", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("temp", if thermal <= -1000.0 { "Temperature unavailable" } else { "Hottest sensor  ${fmt_one_dec(thermal)} °C" }, status)
+            v.text("uptime", format_uptime(s.report.system.uptime_secs), status)
+        }
+    }
+}

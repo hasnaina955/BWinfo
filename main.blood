@@ -1,148 +1,253 @@
 namespace bhwinfo
 
-struct CliConfig {
-    opts: RenderOptions,
-    color_explicit: bool,
-    root: str,
-    include_loop: bool,
-    help: bool,
-    version: bool,
-    error: str,
-}
+@derive(Copy, Eq)
+priv enum OutputMode { Text, Json, Xml, Csv, Ndjson, Html, Diff }
 
-priv fn collect_args() -> Vec<str> needs { std.sys.Env } {
-    let out: Vec<str> = []
-    let i: u64 = 0
-    while true {
-        match std.sys.Env.arg(i) {
-            .Some(a) => {
-                out.push(a)
-                i += 1
-            }
-            .None => { break }
-        }
-    }
-    out
+priv struct CliConfig {
+    opts: RenderOptions,
+    mode: OutputMode = .Text,
+    color_explicit: bool = false,
+    root: str = "",
+    include_loop: bool = false,
+    help: bool = false,
+    version: bool = false,
+    error: str = "",
+    want_ui: bool = false,
+    force_cli: bool = false,
+    overlay: bool = false,
+    panel: bool = false,
+    tray: bool = false,
+    start_light: bool = false,
+    start_tab: u64 = 0,
+    screenshot: str = "",
+    replay: str = "",
+    baseline_path: str = "",
+    publish_path: str = "",
+    rules: Vec<SensorRule> = [],
+    interval_ms: u64 = 1000,
+    count: u64 = 1,
+    temp_limit: u64 = 0,
+    memory_limit: u64 = 0,
 }
 
 priv fn parse_args(args: Vec<str>) -> CliConfig {
-    let short = false
-    let json = false
-    let color = true
-    let color_explicit = false
-    let any_section = false
-    let show_sys = false
-    let show_cpu = false
-    let show_mem = false
-    let show_disk = false
-    let show_net = false
-    let show_pci = false
-    let show_usb = false
-    let show_sensors = false
-    let show_power = false
-    let include_loop = false
-    let root = ""
-    let help = false
-    let version = false
-    let error = ""
-
-    let i: u64 = 0
+    let cfg = CliConfig {
+        opts: RenderOptions {
+            short: false, json: false, color: true,
+            show_sys: false, show_cpu: false, show_mem: false,
+            show_disk: false, show_net: false, show_pci: false,
+            show_usb: false, show_sensors: false, show_power: false,
+        },
+    }
+    let all = false
+    let sections = false
+    let watch = false
+    let have_count = false
+    let i = 0u64
     while i < args.len() {
         let a = args[i].clone()
-        match a {
-            "--cli" => {}
-            "-h" => { help = true }
-            "--help" => { help = true }
-            "-V" => { version = true }
-            "--version" => { version = true }
-            "-s" => { short = true }
-            "--short" => { short = true }
-            "--json" => { json = true }
-            "--no-color" => { color = false; color_explicit = true }
-            "--color" => { color = true; color_explicit = true }
-            "--include-loop" => { include_loop = true }
-            "--all" => {
-                any_section = true
-                show_sys = true
-                show_cpu = true
-                show_mem = true
-                show_disk = true
-                show_net = true
-                show_pci = true
-                show_usb = true
-                show_sensors = true
-                show_power = true
+        let value = ""
+        if a == "--root" || a == "--replay" || a == "--screenshot" || a == "--tab" || a == "--diff"
+            || a == "--publish" || a == "--above" || a == "--below"
+            || a == "--watch" || a == "--count" || a == "--alert-temp" || a == "--alert-memory" {
+            if i + 1 >= args.len() || args[i + 1].is_empty() || args[i + 1].starts_with("--") {
+                cfg.error = "missing value for $a"
+                break
             }
-            "--sys" => { any_section = true; show_sys = true }
-            "--cpu" => { any_section = true; show_cpu = true }
-            "--memory" => { any_section = true; show_mem = true }
-            "--mem" => { any_section = true; show_mem = true }
-            "--disk" => { any_section = true; show_disk = true }
-            "--network" => { any_section = true; show_net = true }
-            "--net" => { any_section = true; show_net = true }
-            "--pci" => { any_section = true; show_pci = true }
-            "--usb" => { any_section = true; show_usb = true }
-            "--thermal" => { any_section = true; show_sensors = true }
-            "--sensors" => { any_section = true; show_sensors = true }
-            "--power" => { any_section = true; show_power = true }
-            "--root" => {
-                if i + 1 >= args.len() {
-                    error = "missing value for --root"
-                    break
+            i += 1
+            value = args[i].clone()
+        }
+        if a == "--xml" || a == "--json" || a == "--csv" || a == "--ndjson" || a == "--html" || a == "--diff" {
+            let mode: OutputMode = match a {
+                "--json" => .Json,
+                "--xml" => .Xml,
+                "--csv" => .Csv,
+                "--ndjson" => .Ndjson,
+                "--html" => .Html,
+                _ => .Diff,
+            }
+            if cfg.mode != .Text && cfg.mode != mode {
+                cfg.error = "choose one of --json, --xml, --csv, --ndjson, --html or --diff"
+                break
+            }
+            cfg.mode = mode
+            cfg.opts.json = mode == .Json
+            if mode == .Diff { cfg.baseline_path = value.clone() }
+        } else {
+            match a {
+                "--cli" => { cfg.force_cli = true }
+                "--ui" => { cfg.want_ui = true }
+                "--gui" => { cfg.want_ui = true }
+                "--tray" => { cfg.want_ui = true; cfg.panel = true; cfg.tray = true }
+                "--panel" => { cfg.want_ui = true; cfg.panel = true }
+                "--overlay" => { cfg.want_ui = true; cfg.overlay = true }
+                "--light" => { cfg.start_light = true }
+                "--replay" => { cfg.want_ui = true; cfg.replay = value.clone() }
+                "--screenshot" => { cfg.want_ui = true; cfg.screenshot = value.clone() }
+                "-h" => { cfg.help = true }
+                "--help" => { cfg.help = true }
+                "-V" => { cfg.version = true }
+                "--version" => { cfg.version = true }
+                "-s" => { cfg.opts.short = true }
+                "--short" => { cfg.opts.short = true }
+                "--no-color" => { cfg.opts.color = false; cfg.color_explicit = true }
+                "--color" => { cfg.opts.color = true; cfg.color_explicit = true }
+                "--include-loop" => { cfg.include_loop = true }
+                "--all" => { all = true }
+                "--sys" => { sections = true; cfg.opts.show_sys = true }
+                "--cpu" => { sections = true; cfg.opts.show_cpu = true }
+                "--memory" => { sections = true; cfg.opts.show_mem = true }
+                "--mem" => { sections = true; cfg.opts.show_mem = true }
+                "--disk" => { sections = true; cfg.opts.show_disk = true }
+                "--network" => { sections = true; cfg.opts.show_net = true }
+                "--net" => { sections = true; cfg.opts.show_net = true }
+                "--pci" => { sections = true; cfg.opts.show_pci = true }
+                "--usb" => { sections = true; cfg.opts.show_usb = true }
+                "--thermal" => { sections = true; cfg.opts.show_sensors = true }
+                "--sensors" => { sections = true; cfg.opts.show_sensors = true }
+                "--power" => { sections = true; cfg.opts.show_power = true }
+                "--root" => { cfg.root = value.clone() }
+                "--publish" => { cfg.publish_path = value.clone() }
+                "--above" | "--below" => {
+                    let .Some(rule) = parse_rule(value, a == "--above") else {
+                        cfg.error = "$a expects KIND=NUMBER or KIND@SOURCE=NUMBER"
+                        break
+                    }
+                    cfg.rules.push(rule)
                 }
-                i += 1
-                root = args[i].clone()
-            }
-            _ => {
-                if a.starts_with("--root=") {
-                    root = (try a.strip_prefix("--root=")).ok() ?? ""
-                } else {
-                    error = "unknown flag: ${a} (try --help)"
-                    break
+                "--watch" => {
+                    watch = true
+                    cfg.interval_ms = (try std.num.parse_u64(value)).ok() ?? 0
+                    if cfg.interval_ms < 100 || cfg.interval_ms > 86400000 {
+                        cfg.error = "--watch expects 100..86400000 milliseconds"
+                    }
+                }
+                "--count" => {
+                    have_count = true
+                    cfg.count = (try std.num.parse_u64(value)).ok() ?? 0
+                    if cfg.count == 0 { cfg.error = "--count expects a positive integer" }
+                }
+                "--alert-temp" => {
+                    cfg.temp_limit = (try std.num.parse_u64(value)).ok() ?? 0
+                    if cfg.temp_limit == 0 || cfg.temp_limit > 300 {
+                        cfg.error = "--alert-temp expects 1..300 degrees Celsius"
+                    }
+                }
+                "--alert-memory" => {
+                    cfg.memory_limit = (try std.num.parse_u64(value)).ok() ?? 0
+                    if cfg.memory_limit == 0 || cfg.memory_limit > 100 {
+                        cfg.error = "--alert-memory expects a percentage from 1 to 100"
+                    }
+                }
+                "--tab" => {
+                    cfg.start_tab = (try std.num.parse_u64(value)).ok() ?? 6
+                    if cfg.start_tab > 5 { cfg.error = "--tab expects 0..5" }
+                }
+                _ => {
+                    if a.starts_with("--root=") {
+                        cfg.root = (try a.strip_prefix("--root=")).ok() ?? ""
+                        if cfg.root.is_empty() { cfg.error = "missing value for --root" }
+                    } else {
+                        cfg.error = "unknown flag: $a (try --help)"
+                    }
                 }
             }
         }
+        if !cfg.error.is_empty() { break }
         i += 1
     }
-
-    if !any_section {
-        show_sys = true
-        show_cpu = true
-        show_mem = true
-        show_disk = true
-        show_net = true
-        show_pci = true
-        show_usb = true
-        show_sensors = true
-        show_power = true
+    if !cfg.error.is_empty() { return cfg }
+    if all || !sections {
+        cfg.opts.show_sys = true
+        cfg.opts.show_cpu = true
+        cfg.opts.show_mem = true
+        cfg.opts.show_disk = true
+        cfg.opts.show_net = true
+        cfg.opts.show_pci = true
+        cfg.opts.show_usb = true
+        cfg.opts.show_sensors = true
+        cfg.opts.show_power = true
     }
-
-    CliConfig {
-        opts: RenderOptions {
-            short,
-            json,
-            color,
-            show_sys,
-            show_cpu,
-            show_mem,
-            show_disk,
-            show_net,
-            show_pci,
-            show_usb,
-            show_sensors,
-            show_power,
-        },
-        color_explicit,
-        root: root.clone(),
-        include_loop,
-        help,
-        version,
-        error,
+    if watch && !have_count { cfg.count = 0 }
+    if cfg.panel && (cfg.overlay || !cfg.replay.is_empty() || !cfg.root.is_empty() || !cfg.screenshot.is_empty()) {
+        cfg.error = "--panel and --tray require a live Windows session without overlay or screenshot"
+    } else if !cfg.replay.is_empty() && !cfg.root.is_empty() {
+        cfg.error = "choose a recording or a hardware root"
+    } else if cfg.mode == .Diff && !cfg.publish_path.is_empty() {
+        cfg.error = "--diff and --publish cannot be combined"
+    } else if cfg.want_ui && (!cfg.publish_path.is_empty() || !cfg.rules.is_empty() || cfg.force_cli || cfg.mode != .Text || watch || have_count || cfg.temp_limit > 0 || cfg.memory_limit > 0) {
+        cfg.error = "choose either a desktop view or CLI output"
+    } else if cfg.count != 1 && (cfg.mode == .Json || cfg.mode == .Xml || cfg.mode == .Html || cfg.mode == .Diff) {
+        cfg.error = "for repeated samples, use --ndjson, --csv or text output"
+    } else if cfg.mode == .Csv && !cfg.opts.show_disk && !cfg.opts.show_mem && !cfg.opts.show_net && !cfg.opts.show_sensors && !cfg.opts.show_power && !cfg.opts.show_cpu {
+        cfg.error = "--csv logs --cpu, --mem, --disk, --net, --sensors and --power"
     }
+    cfg
 }
 
 priv fn help_text() -> str {
-    "bhwinfo 0.0.1 - Hardware information utility written in Blood\n\nUSAGE:\n  bhwinfo [OPTIONS]\n\nOUTPUT:\n  -s, --short            Compact hwinfo-style summary\n      --json             Emit structured JSON report\n      --ui, --gui        Launch native hardware & sensor UI (default on Windows)\n      --cli              Run in CLI mode even with no arguments\n      --light            Start the UI in Light theme\n      --tab N            Start the UI on tab 0..3\n      --screenshot PATH  Render one frame offscreen to PNG and exit\n      --no-color         Disable ANSI color output\n      --color            Force ANSI color output (overrides NO_COLOR)\n      --include-loop     Include loop block devices\n      --root PATH        Read /proc and /sys relative to PATH\n\nSECTIONS (default: all):\n      --all              Show every hardware section\n      --sys              OS, kernel, uptime, load, DMI/BIOS\n      --cpu              Processor model, topology, cache, features\n      --mem, --memory    RAM, swap, buffers, cache, hugepages\n      --disk             Block storage devices and mounts\n      --net, --network   Network interfaces, drivers, traffic\n      --pci              PCI bus devices and kernel drivers\n      --usb              USB devices\n      --sensors          Thermal zones, cooling devices, hwmon\n      --power            Batteries and AC adapters\n\nMISC:\n  -h, --help             Show this help message\n  -V, --version          Show version\n"
+    r#"bhwinfo 0.0.1 - Hardware information utility written in Blood
+
+USAGE:
+  bhwinfo [OPTIONS]
+
+OUTPUT:
+  -s, --short            Compact summary
+      --json             Full nine-section JSON snapshot
+      --xml              Full XML snapshot
+      --diff PATH        Compare hardware with a saved --json snapshot
+      --html             Standalone, searchable HTML report
+      --csv              Timestamped CPU, memory, network, sensor and battery metrics
+      --ndjson           One timestamped JSON record per sample with report and alerts
+      --ui, --gui        Open native dashboard (default on Windows)
+      --overlay          Compact always-on-top monitor
+      --panel            Windows sensor panel and notification icon, no GPU required
+      --tray             Start the Windows sensor panel in the notification area
+      --replay PATH      Play a saved --ndjson session in the dashboard
+      --cli              Force CLI mode
+      --light            Start the UI in light theme
+      --tab N            Start at 0 Overview, 1 Sensors, 2 Storage & Net,
+                         3 PCI & USB, 4 System or 5 Alerts
+      --screenshot PATH  Render one frame offscreen to PNG and exit
+      --no-color         Disable ANSI color output
+      --color            Force ANSI color output (overrides NO_COLOR)
+      --include-loop     Include loop block devices
+      --root PATH        Read /proc and /sys relative to PATH
+
+MONITORING:
+      --publish PATH     Atomically replace PATH with the latest full JSON snapshot
+      --watch MS         Repeat every 100..86400000 ms until interrupted or --count
+      --count N          Take N samples (default interval 1000 ms)
+      --above KIND=N     Alert when a numeric sensor exceeds N (repeatable)
+      --below KIND=N     Alert when a reading falls below N. Use KIND@SOURCE
+                         to target one device, with units as shown by --sensors
+      --alert-temp C     Alert at or above this temperature (1..300 °C)
+      --alert-memory PCT Alert at or above this RAM usage (1..100%)
+                         Alerts go to stderr. Exit 3 if any threshold was reached.
+
+SECTIONS (default: all):
+      --all              Show every hardware section
+      --sys              OS, kernel, uptime, load, DMI/BIOS
+      --cpu              Processor model, topology, cache, features
+      --mem, --memory    RAM, swap, buffers, cache, hugepages
+      --disk             Block storage devices and mounts
+      --net, --network   Network interfaces, drivers, traffic
+      --pci              PCI bus devices and kernel drivers
+      --usb              USB devices
+      --sensors          Live sensors, thermal zones and cooling devices
+      --power            Batteries and AC adapters
+
+EXAMPLES:
+  bhwinfo --watch 500 --count 120 --alert-temp 85 --csv > session.csv
+  bhwinfo --ndjson --watch 1000 > session.ndjson
+  bhwinfo --html > hardware.html
+  bhwinfo --json > baseline.json
+  bhwinfo --diff baseline.json
+
+MISC:
+  -h, --help             Show this help message
+  -V, --version          Show version
+"#
 }
 
 priv fn write_stdout_status(s: str) -> u8 needs { std.sys.Stdio } {
@@ -153,181 +258,51 @@ priv fn write_stdout_status(s: str) -> u8 needs { std.sys.Stdio } {
 }
 
 priv fn write_cli_error(msg: str) -> u8 needs { std.sys.Stdio } {
-    match try std.sys.Stdio.write_err_bytes("bhwinfo: ${msg}\n") {
-        .Ok(_) => {}
-        .Err(_) => {}
-    }
+    std.sys.Stdio.eprintln("bhwinfo: $msg")
     2
 }
 
-priv fn resolve_color(cfg: CliConfig, use_win_vt: bool) -> bool needs { std.sys.Env, WinProbe } {
-    if cfg.color_explicit {
-        return cfg.opts.color
+priv fn run_cli_native(move cfg: CliConfig, windows: bool) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinProbe } {
+    if !cfg.error.is_empty() { return write_cli_error(cfg.error) }
+    if cfg.help { return write_stdout_status(help_text()) }
+    if cfg.version { return write_stdout_status("bhwinfo 0.0.1\n") }
+    if !cfg.color_explicit {
+        let use_color = (std.sys.Env.var("NO_COLOR") ?? "").is_empty()
+        cfg.opts.color = use_color && (!windows || WinProbe.enable_vt() != 0)
     }
-    let env_color = match std.sys.Env.var("NO_COLOR") {
-        .Some(v) => v.is_empty(),
-        .None => cfg.opts.color,
-    }
-    if use_win_vt && env_color && (std.os.target() is .Windows) {
-        WinProbe.enable_vt() != 0
-    } else {
-        env_color
-    }
-}
-
-priv fn run_cli() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
-    let args = collect_args()
-    let cfg = parse_args(args)
-    if !cfg.error.is_empty() {
-        return write_cli_error(cfg.error)
-    }
-    if cfg.help {
-        return write_stdout_status(help_text())
-    }
-    if cfg.version {
-        return write_stdout_status("bhwinfo 0.0.1\n")
-    }
-    let report = probe_all(cfg.root, cfg.include_loop)
-    let color = if cfg.color_explicit {
-        cfg.opts.color
-    } else {
-        match std.sys.Env.var("NO_COLOR") {
-            .Some(v) => v.is_empty(),
-            .None => cfg.opts.color,
-        }
-    }
-    let opts = RenderOptions {
-        short: cfg.opts.short,
-        json: cfg.opts.json,
-        color,
-        show_sys: cfg.opts.show_sys,
-        show_cpu: cfg.opts.show_cpu,
-        show_mem: cfg.opts.show_mem,
-        show_disk: cfg.opts.show_disk,
-        show_net: cfg.opts.show_net,
-        show_pci: cfg.opts.show_pci,
-        show_usb: cfg.opts.show_usb,
-        show_sensors: cfg.opts.show_sensors,
-        show_power: cfg.opts.show_power,
-    }
-    let output = render_report(report, opts)
-    write_stdout_status(output)
-}
-
-priv fn run_cli_native() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, WinProbe } {
-    let args = collect_args()
-    let cfg = parse_args(args)
-    if !cfg.error.is_empty() {
-        return write_cli_error(cfg.error)
-    }
-    if cfg.help {
-        return write_stdout_status(help_text())
-    }
-    if cfg.version {
-        return write_stdout_status("bhwinfo 0.0.1\n")
-    }
-    let report = if cfg.root.is_empty() && (std.os.target() is .Windows) {
+    let native_windows = windows && cfg.root.is_empty()
+    let report = if native_windows {
         probe_windows()
+    } else if cfg.count == 1 && cfg.mode == .Text && cfg.publish_path.is_empty() && cfg.rules.is_empty() && cfg.memory_limit == 0 && cfg.temp_limit == 0 {
+        probe_sections(cfg.root, cfg.include_loop, cfg.opts)
     } else {
         probe_all(cfg.root, cfg.include_loop)
     }
-    let color = resolve_color(cfg, true)
-    let opts = RenderOptions {
-        short: cfg.opts.short,
-        json: cfg.opts.json,
-        color,
-        show_sys: cfg.opts.show_sys,
-        show_cpu: cfg.opts.show_cpu,
-        show_mem: cfg.opts.show_mem,
-        show_disk: cfg.opts.show_disk,
-        show_net: cfg.opts.show_net,
-        show_pci: cfg.opts.show_pci,
-        show_usb: cfg.opts.show_usb,
-        show_sensors: cfg.opts.show_sensors,
-        show_power: cfg.opts.show_power,
-    }
-    let output = render_report(report, opts)
-    write_stdout_status(output)
+    run_monitor(cfg, move report, native_windows)
 }
 
 pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     provide { bhwinfo.WinProbe, ui.WindowHost } {
-        let args = collect_args()
-        let want_ui = false
-        let force_cli = false
-        let want_help = false
-        let want_version = false
-        let start_light = false
-        let include_loop = false
-        let root = ""
-        let screenshot = ""
-        let start_tab: u64 = 0u64
-        let parse_err = ""
-        let i: u64 = 0
-        while i < args.len() {
-            let a = args[i].clone()
-            if a == "--ui" || a == "--gui" {
-                want_ui = true
-            } else if a == "--cli" {
-                force_cli = true
-            } else if a == "-h" || a == "--help" {
-                want_help = true
-            } else if a == "-V" || a == "--version" {
-                want_version = true
-            } else if a == "--light" {
-                start_light = true
-            } else if a == "--include-loop" {
-                include_loop = true
-            } else if a == "--root" {
-                if i + 1 >= args.len() {
-                    parse_err = "missing value for --root"
-                    break
-                }
-                i += 1
-                root = args[i].clone()
-            } else if a.starts_with("--root=") {
-                root = (try a.strip_prefix("--root=")).ok() ?? ""
-            } else if a == "--screenshot" {
-                if i + 1 >= args.len() {
-                    parse_err = "missing value for --screenshot"
-                    break
-                }
-                i += 1
-                screenshot = args[i].clone()
-                want_ui = true
-            } else if a == "--tab" {
-                if i + 1 >= args.len() {
-                    parse_err = "missing value for --tab"
-                    break
-                }
-                i += 1
-                start_tab = parse_leading_u64(args[i])
-            }
-            i += 1
-        }
-        let default_ui = args.is_empty() && (std.os.target() is .Windows)
-        let code = if !parse_err.is_empty() {
-            write_cli_error(parse_err)
-        } else if want_help {
-            write_stdout_status(help_text())
-        } else if want_version {
-            write_stdout_status("bhwinfo 0.0.1\n")
-        } else if !force_cli && (want_ui || default_ui) {
-            if std.os.target() is .Windows {
-                WinProbe.detach_console_if_standalone()
-            }
+        let args = std.os.args()
+        let cfg = parse_args(args)
+        let windows = std.os.target() is .Windows
+        let default_ui = args.is_empty() && windows
+        let code = if cfg.error.is_empty() && !cfg.help && !cfg.version && (cfg.want_ui || default_ui) {
+            if windows { WinProbe.detach_console_if_standalone() }
             run_ui(UiOptions {
-                root,
-                include_loop,
-                screenshot_path: screenshot,
-                start_tab,
-                start_light,
+                root: cfg.root,
+                include_loop: cfg.include_loop,
+                screenshot_path: cfg.screenshot,
+                replay: cfg.replay,
+                start_tab: cfg.start_tab,
+                start_light: cfg.start_light,
+                overlay: cfg.overlay,
+                panel: cfg.panel,
+                tray: cfg.tray,
             })
         } else {
-            run_cli_native()
+            run_cli_native(move cfg, windows)
         }
-        if code != 0 {
-            std.sys.Process.exit(code)
-        }
+        if code != 0 { std.sys.Process.exit(code) }
     }
 }

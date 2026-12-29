@@ -1,0 +1,152 @@
+namespace bhwinfo
+
+priv struct InventoryRow {
+    group: str,
+    key: str,
+    value: str,
+}
+
+priv fn append_fact(mut rows: Vec<InventoryRow>, group: str, key: str, value: str) {
+    let text = value.trim()
+    if !text.is_empty() {
+        rows.push(InventoryRow { group: group.clone(), key: key.clone(), value: text })
+    }
+}
+
+// Use the same inventory for the HTML table and the comparison, excluding
+// rapidly changing readings and counters when comparing machines.
+priv fn inventory_rows(r: HwReport, opts: RenderOptions, live: bool) -> Vec<InventoryRow> {
+    let rows: Vec<InventoryRow> = []
+    if opts.show_sys {
+        let s = r.system
+        append_fact(mut rows, "System", "Hostname", s.hostname)
+        append_fact(mut rows, "System", "Operating system", s.os_name)
+        append_fact(mut rows, "System", "Kernel", s.kernel)
+        append_fact(mut rows, "System", "Machine", "${s.vendor} ${s.product}")
+        append_fact(mut rows, "System", "Motherboard", "${s.board_vendor} ${s.board_name}")
+        append_fact(mut rows, "System", "Firmware", "${s.bios_vendor} ${s.bios_version} ${s.bios_date}")
+        if live {
+            append_fact(mut rows, "System", "Uptime", format_uptime(s.uptime_secs))
+            append_fact(mut rows, "System", "Load • 1 / 5 / 15 min", "${s.load_1}  ${s.load_5}  ${s.load_15}")
+        }
+    }
+    if opts.show_cpu {
+        let c = r.cpu
+        append_fact(mut rows, "Processor", "Model", c.model)
+        append_fact(mut rows, "Processor", "Vendor", c.vendor)
+        append_fact(mut rows, "Processor", "Topology", "${c.sockets} sockets · ${c.physical_cores} cores · ${c.logical_threads} threads")
+        append_fact(mut rows, "Processor", "Family / model / stepping", "${c.family}  ${c.model_num}  ${c.stepping}")
+        append_fact(mut rows, "Processor", "Microcode", c.microcode)
+        append_fact(mut rows, "Processor", "Address sizes", c.address_sizes)
+        append_fact(mut rows, "Processor", "Virtualization", c.virtualization)
+        let flags: Vec<str> = []
+        if c.has_sse4_2 { flags.push("SSE4.2") }
+        if c.has_aes { flags.push("AES-NI") }
+        if c.has_avx2 { flags.push("AVX2") }
+        if c.has_avx512 { flags.push("AVX-512") }
+        if c.flags_count > 0 { flags.push("${c.flags_count} flags") }
+        append_fact(mut rows, "Processor", "Features", join_str(flags, " · "))
+        if c.cache_kb > 0 { append_fact(mut rows, "Processor", "Cache", "${c.cache_kb} KiB") }
+        if live && !c.mhz.is_empty() {
+            append_fact(mut rows, "Processor", "Frequency", "${c.mhz} MHz")
+        }
+    }
+    if opts.show_mem && r.memory.total_kb > 0 {
+        let m = r.memory
+        append_fact(mut rows, "Memory", "Total", "${format_kib(m.total_kb)} (${m.total_kb} KiB)")
+        append_fact(mut rows, "Memory", "Swap capacity", format_kib(m.swap_total_kb))
+        if live {
+            append_fact(mut rows, "Memory", "Used", "${format_kib(m.used_kb)} · ${format_pct(m.used_kb, m.total_kb)}")
+            append_fact(mut rows, "Memory", "Available", format_kib(m.available_kb))
+            append_fact(mut rows, "Memory", "Free", format_kib(m.free_kb))
+            append_fact(mut rows, "Memory", "Buffers / cache", "${format_kib(m.buffers_kb)} / ${format_kib(m.cached_kb)}")
+            append_fact(mut rows, "Memory", "Swap used", format_kib(m.swap_used_kb))
+            if m.huge_pages_total > 0 { append_fact(mut rows, "Memory", "Huge pages", "${m.huge_pages_total} × ${format_kib(m.huge_page_size_kb)}") }
+        }
+    }
+    if opts.show_disk {
+        for disk in r.disks {
+            let model = "${disk.vendor} ${disk.model}".trim()
+            let removable = if disk.removable { " · removable" } else { "" }
+            let size = if live { format_bytes(disk.size_bytes) } else { "${disk.size_bytes} B" }
+            append_fact(mut rows, "Storage", disk.name, "${disk.kind} · $size$removable  $model")
+            if live && !disk.mounts.is_empty() {
+                append_fact(mut rows, "Storage", "${disk.name} mounts", join_str(disk.mounts, ", "))
+            }
+        }
+    }
+    if opts.show_net {
+        for n in r.network {
+            append_fact(mut rows, "Network", n.name, "${n.mac}  ${n.driver}  MTU ${n.mtu}")
+            if live {
+                append_fact(mut rows, "Network", "${n.name} link", "${n.state}  ${n.speed_mbps}")
+                append_fact(mut rows, "Network", "${n.name} received / sent", "${format_bytes(n.rx_bytes)} / ${format_bytes(n.tx_bytes)}")
+            }
+        }
+    }
+    if opts.show_pci {
+        for p in r.pci {
+            let ids = "${p.vendor_id}:${p.device_id}  ${p.subsys_id}".trim()
+            append_fact(mut rows, "PCI", p.slot, "${p.vendor_name}  ${p.class_name} [$ids]  ${p.driver}")
+        }
+    }
+    if opts.show_usb {
+        for u in r.usb {
+            let speed = if live { u.speed.clone() } else { "" }
+            append_fact(mut rows, "USB", u.bus_id, "${u.manufacturer} ${u.product} [${u.vendor_id}:${u.product_id}]  $speed")
+        }
+    }
+    if opts.show_sensors {
+        for s in r.sensors {
+            if live {
+                append_fact(mut rows, "Sensors", "${s.name}  ${s.label}".trim(), s.value)
+            } else {
+                let value = if s.kind.ends_with("-info") { s.value.clone() } else { s.label.clone() }
+                append_fact(mut rows, "Sensors", s.name, "${s.kind}  $value")
+            }
+        }
+    }
+    if opts.show_power {
+        for p in r.power {
+            let value = if live { "${p.kind}  ${p.status}  ${p.capacity_pct}" } else { p.kind.clone() }
+            append_fact(mut rows, "Power", p.name, or_unknown(value))
+        }
+    }
+    rows
+}
+
+priv fn inventory_index(report: HwReport, opts: RenderOptions) -> Map<str, str> {
+    let facts: Map<str, str> = Map.new()
+    for row in inventory_rows(report, opts, false) {
+        let key = "${row.group} / ${std.json.encode(row.key)}"
+        let value = std.json.encode(row.value)
+        if facts.lookup(key) is .Some(first) {
+            facts.insert(key.clone(), "$first, $value")
+        } else {
+            facts.insert(key.clone(), value)
+        }
+    }
+    facts
+}
+
+priv fn diff_hardware(before: HwReport, after: HwReport, opts: RenderOptions) -> str {
+    let old = inventory_index(before, opts)
+    let current = inventory_index(after, opts)
+    let changes: Vec<str> = []
+    for key in old.keys_view() {
+        let .Some(was) = old.get_view(key) else { continue }
+        match current.get_view(key) {
+            .None => { changes.push("- $key  $was") }
+            .Some(now) => {
+                if was != now { changes.push("~ $key  $was -> $now") }
+            }
+        }
+    }
+    for key in current.keys_view() {
+        if old.contains(key) { continue }
+        let .Some(value) = current.get_view(key) else { continue }
+        changes.push("+ $key  $value")
+    }
+    if changes.is_empty() { return "No inventory changes.\n" }
+    "Inventory changes (${changes.len()})\n${join_str(changes, "\n")}\n"
+}

@@ -1,0 +1,178 @@
+namespace bhwinfo
+
+@derive(std.Json)
+priv struct MonitorAlert {
+    source: str,
+    label: str,
+    value: str,
+    limit: str,
+}
+
+priv struct SensorRule {
+    kind: str,
+    source: str,
+    above: bool,
+    limit: f64,
+    display: str,
+}
+
+priv fn parse_rule(spec: str, above: bool) -> Option<SensorRule> {
+    let .Some(pair) = (try spec.split_once("=")).ok() else { return .None }
+    let .Some(limit) = (try std.num.parse_f64(pair.after)).ok() else { return .None }
+    if !std.f64.is_finite(limit) { return .None }
+    let kind = pair.before.trim()
+    let source = ""
+    if (try pair.before.split_once("@")).ok() is .Some(parts) {
+        kind = parts.before.trim()
+        source = parts.after.trim()
+        if source.is_empty() { return .None }
+    }
+    if kind.is_empty() || kind.ends_with("-info") { return .None }
+    let direction = if above { ">" } else { "<" }
+    .Some(SensorRule { kind, source, above, limit, display: "$direction ${pair.after}" })
+}
+
+priv fn sensor_warning(s: SensorInfo, cfg: CliConfig) -> str {
+    if heat_warning(s, cfg.temp_limit) { return "${cfg.temp_limit} °C" }
+    for rule in cfg.rules {
+        if s.kind != rule.kind || (!rule.source.is_empty() && s.name != rule.source) { continue }
+        let end = std.text.skip_bytes(s.value, 0) { b => (b >= 48 && b <= 57) || b == 46 || b == 45 || b == 43 }
+        let .Some(value) = (try std.num.parse_f64(s.value[0..end])).ok() else { continue }
+        if (rule.above && value > rule.limit) || (!rule.above && value < rule.limit) {
+            return rule.display.clone()
+        }
+    }
+    ""
+}
+
+priv fn ram_warning(memory: MemInfo, limit: u64) -> bool {
+    limit > 0 && memory.total_kb > 0 &&
+        memory.used_kb.to_f64() * 100.0 >= memory.total_kb.to_f64() * limit.to_f64()
+}
+
+// Threshold and trip-point sensors describe limits, not measured temperatures.
+priv fn heat_warning(sensor: SensorInfo, limit: u64) -> bool {
+    if limit == 0 || (sensor.kind != "thermal" && !sensor.kind.ends_with("-temp")) {
+        return false
+    }
+    let .Some(celsius) = (try sensor.value.strip_suffix("°C")).ok() else { return false }
+    let .Some(value) = (try std.num.parse_f64(celsius.trim())).ok() else { return false }
+    value >= limit.to_f64()
+}
+
+priv fn monitor_alerts(report: HwReport, cfg: CliConfig) -> Vec<MonitorAlert> {
+    let alerts: Vec<MonitorAlert> = []
+    if ram_warning(report.memory, cfg.memory_limit) {
+        alerts.push(MonitorAlert {
+            source: "memory", label: "RAM used",
+            value: format_pct(report.memory.used_kb, report.memory.total_kb), limit: "${cfg.memory_limit}%",
+        })
+    }
+    if cfg.temp_limit > 0 || !cfg.rules.is_empty() {
+        for sensor in report.sensors {
+            let limit = sensor_warning(sensor, cfg)
+            if !limit.is_empty() {
+                alerts.push(MonitorAlert {
+                    source: sensor.name.clone(), label: sensor.label.clone(),
+                    value: sensor.value.clone(), limit,
+                })
+            }
+        }
+    }
+    alerts
+}
+
+// Send transitions to stderr so log files contain only the requested format.
+priv fn notify_alerts(alerts: Vec<MonitorAlert>, mut previous: Set<str>, timestamp: str) needs { std.sys.Stdio } {
+    let active: Set<str> = Set.new()
+    for alert in alerts {
+        let id = std.json.encode("${alert.source} ${alert.label}".trim())
+        if !previous.contains(id) {
+            std.sys.Stdio.eprintln("[$timestamp] ALERT $id ${alert.value} (limit ${alert.limit})")
+        }
+        let _ = active.insert(id)
+    }
+    for id in previous.items_view() {
+        if !active.contains(id) {
+            std.sys.Stdio.eprintln("[$timestamp] No active alert for $id")
+        }
+    }
+    previous = active
+}
+
+priv fn monitor_output(report: HwReport, cfg: CliConfig, sample: u64, timestamp: str, alerts: Vec<MonitorAlert>) -> str {
+    match cfg.mode {
+        .Csv => render_csv(report, cfg, sample, timestamp),
+        .Ndjson => {
+            let payload = std.json.encode(report)
+            let warnings = std.json.encode(alerts)
+            "{\"timestamp\":\"$timestamp\",\"sample\":$sample,\"alerts\":$warnings,\"report\":$payload}\n"
+        }
+        .Html => render_html(report, cfg.opts, timestamp),
+        .Xml => render_xml(report),
+        _ => {
+            let output = render_report(report, cfg.opts)
+            if cfg.count == 1 { output } else { "[$timestamp] Sample $sample\n$output" }
+        }
+    }
+}
+
+priv fn run_monitor(cfg: CliConfig, move report: HwReport, windows: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, WinProbe } {
+    let start_ns = std.sys.Clock.now()
+    let previous: Option<LiveSample> = if cfg.count != 1 && !windows {
+        .Some(live_sample(cfg.root, start_ns))
+    } else {
+        .None
+    }
+    let active: Set<str> = Set.new()
+    let status = 0u8
+    let sample = 1u64
+    let target_ns = start_ns
+    let period_ns = cfg.interval_ms * 1000000
+    while true {
+        let timestamp = std.time.format_rfc3339(std.sys.Clock.wall())
+        let alerts = monitor_alerts(report, cfg)
+        if !alerts.is_empty() { status = 3 }
+        if !alerts.is_empty() || !active.is_empty() {
+            notify_alerts(alerts, mut active, timestamp)
+        }
+
+        let output = if cfg.mode == .Diff {
+            let .Some(raw) = (try std.sys.Fs.read_text(cfg.baseline_path)).ok() else {
+                return write_cli_error("unable to read ${cfg.baseline_path}")
+            }
+            let .Some(before) = (try std.json.decode<HwReport>(raw)).ok() else {
+                return write_cli_error("expected a bhwinfo --json snapshot in ${cfg.baseline_path}")
+            }
+            diff_hardware(before, report, cfg.opts)
+        } else {
+            monitor_output(report, cfg, sample, timestamp, alerts)
+        }
+        if !cfg.publish_path.is_empty() {
+            // A reader opening the path always sees either the old or the new complete report.
+            let snapshot = std.json.encode(report)
+            if (try std.sys.Fs.write_atomic(cfg.publish_path, snapshot)).is_err() {
+                std.sys.Stdio.eprintln("bhwinfo: could not publish ${cfg.publish_path}")
+                return 1
+            }
+        }
+        if write_stdout_status(output) != 0 { return 1 }
+        if sample == cfg.count { break }
+
+        // Anchor scheduling to monotonic time. Skip missed slots instead of
+        // rapidly replaying late samples if a probe or a pipe was slow.
+        target_ns += period_ns
+        let now = std.sys.Clock.now()
+        if target_ns < now { target_ns += ((now - target_ns) / period_ns + 1) * period_ns }
+        if target_ns > now { std.sys.Clock.sleep(std.time.nanos(target_ns - now)) }
+        if windows {
+            refresh_windows(mut report)
+        } else {
+            let .Some(last) = previous else { return 1 }
+            refresh_monitored(mut report, cfg.root, mut last, std.sys.Clock.now())
+            previous = .Some(last)
+        }
+        sample += 1
+    }
+    status
+}
