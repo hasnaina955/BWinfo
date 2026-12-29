@@ -4,7 +4,10 @@ Runs a local functional check with ordinary user privileges. No devices are
 modified. The only files written are temporary captures in a private subfolder.
 #>
 [CmdletBinding()]
-param([string] $Exe = (Join-Path $PSScriptRoot '..' 'bhwinfo.exe'))
+param(
+    [string] $Exe = (Join-Path $PSScriptRoot '..' 'bhwinfo.exe'),
+    [switch] $Panel
+)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path -LiteralPath $Exe).ProviderPath
@@ -55,6 +58,30 @@ try {
     [xml] $xml = Invoke-BhwinfoCheck @('--xml')
     if (!$xml.DocumentElement) { throw 'XML document missing.' }
     if ((Invoke-BhwinfoCheck @('--html')) -notmatch '<html') { throw 'HTML document missing.' }
+    # Use a low threshold to exercise alert exit status and alert reporting.
+    $alerts = (Invoke-BhwinfoCheck @('--ndjson','--watch','125','--count','2','--alert-memory','1') 3).Trim() -split '\r?\n'
+    if ($alerts.Count -ne 2 -or !(($alerts[0] | ConvertFrom-Json).alerts.Count)) { throw 'Missing memory alert.' }
+    if ($Panel) {
+        if (!$IsWindows) { throw 'The sensor panel requires Windows.' }
+        $window = Start-Process -FilePath $Exe -ArgumentList '--panel' -PassThru
+        try {
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            do {
+                Start-Sleep -Milliseconds 250
+                $window.Refresh()
+                if ($window.HasExited) { throw "Panel exited during startup ($($window.ExitCode))." }
+            } until ($window.MainWindowTitle -like '*Sensor panel*' -or $timer.Elapsed.TotalSeconds -gt 45)
+            if ($window.MainWindowTitle -notlike '*Sensor panel*') { throw 'Sensor panel did not open.' }
+            Start-Sleep -Seconds 2
+            $window.Refresh()
+            if (!$window.Responding -or !$window.CloseMainWindow()) { throw 'Panel stopped responding.' }
+            if (!$window.WaitForExit(15000) -or $window.ExitCode -ne 0) { throw 'Panel failed to shut down cleanly.' }
+            Write-Host 'Win32 sensor panel opened, responded and closed cleanly.'
+        } finally {
+            if (!$window.HasExited) { $window.Kill() }
+            $window.Dispose()
+        }
+    }
     [pscustomobject]@{
         Outcome = 'PASS'
         Build = $version

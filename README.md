@@ -8,7 +8,9 @@ Inspect a machine, watch a workload, and compare hardware across upgrades. bhwin
 
 [Watch Redline, the 28-second launch film](docs/redline/Redline.mp4) · [Explore the Bloodshot scene and benchmark data](docs/redline/README.md)
 
-## Try the Windows x64 preview
+## Windows x64
+
+Download [bhwinfo.exe](https://github.com/hasnaina955/bhwinfo/releases/latest/download/bhwinfo.exe) or get the ZIP with the demo recording and PowerShell tools from [Releases](https://github.com/hasnaina955/bhwinfo/releases). The binary is unsigned. Check the download against `SHA256SUMS.txt` on the release page.
 
 The portable `bhwinfo.exe` launches the dashboard on Windows 10 or 11 x64. Run it from an ordinary user account. It uses the Windows Direct3D 12 and DirectWrite libraries. If the graphics host cannot open, bhwinfo tries a Win32 sensor panel. Choose the panel directly on older GPUs or remote desktops.
 
@@ -21,7 +23,7 @@ The portable `bhwinfo.exe` launches the dashboard on Windows 10 or 11 x64. Run i
 
 The panel supports pausing, changing intervals, rescanning, resetting statistics, copying readings and switching to inventory. Minimizing the panel sends it to the notification area. Click the pulse icon to restore the panel or right-click to quit. The tooltip shows the latest readings. A threshold crossing requests a Windows notification, subject to desktop settings.
 
-See [hardware coverage and testing](docs/coverage.md) for supported readings, feature gaps, the optional local API and Windows comparison tools. This preview has been exercised with Wine on Linux. Device-specific validation on real Windows hardware is still needed.
+See [hardware coverage and testing](docs/coverage.md) for supported readings, feature gaps, the optional local API and Windows comparison tools. The Windows release job checks the CLI and opens and closes the native sensor panel on a GitHub-hosted Windows runner. Device-specific readings still need verification on physical hardware.
 
 ## Desktop
 
@@ -157,7 +159,11 @@ blood lint bhwinfo
 ./bhwinfo/tools/build-windows.sh ./bin/bhwinfo.exe
 ```
 
-The script emits Windows MSVC-targeted LLVM IR, compiles the Blood UI host, application bridge and resources, and links a PE32+ console application with a desktop entry path. Windows charging, storage and GPU capabilities depend on driver support. Override `LLVM_BIN`, `MINGW_SYSROOT` and `MINGW_GCC_LIB` for locally extracted toolchains. The output is unsigned. Use `tools/smoke-windows.ps1` with PowerShell 7 to check the CLI on a Windows machine.
+The script emits Windows MSVC-targeted LLVM IR, compiles the Blood UI host, application bridge and resources, and links a PE32+ console application with a desktop entry path. Windows charging, storage and GPU capabilities depend on driver support. Override `LLVM_BIN`, `MINGW_SYSROOT` and `MINGW_GCC_LIB` for locally extracted toolchains. The output is unsigned. From an extracted Windows ZIP, use `pwsh -NoProfile -File .\tools\smoke-windows.ps1 -Panel` to check the CLI and sensor panel. Omit `-Panel` for CLI-only checks.
+
+### Running the release checks
+
+Pushing a `release/**` branch runs the Linux build, the Blood test suite and the Windows build and smoke tests without publishing. The Release workflow also accepts a manual run with the tag left blank. Publishing requires a pushed version tag matching `package.blood` or a manual run with an existing tag. The release contains the Linux tarball, Windows ZIP, standalone Windows EXE and SHA-256 checksums.
 
 ### Measuring Linux polling cost
 

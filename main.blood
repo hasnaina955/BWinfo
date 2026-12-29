@@ -186,7 +186,7 @@ priv fn parse_args(args: Vec<str>) -> CliConfig {
 }
 
 priv fn help_text() -> str {
-    r#"bhwinfo 0.0.1 - Hardware information utility written in Blood
+    r#"bhwinfo 0.1.0 - Hardware information utility written in Blood
 
 USAGE:
   bhwinfo [OPTIONS]
@@ -265,7 +265,7 @@ priv fn write_cli_error(msg: str) -> u8 needs { std.sys.Stdio } {
 priv fn run_cli_native(move cfg: CliConfig, windows: bool) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinProbe } {
     if !cfg.error.is_empty() { return write_cli_error(cfg.error) }
     if cfg.help { return write_stdout_status(help_text()) }
-    if cfg.version { return write_stdout_status("bhwinfo 0.0.1\n") }
+    if cfg.version { return write_stdout_status("bhwinfo 0.1.0\n") }
     if !cfg.color_explicit {
         let use_color = (std.sys.Env.var("NO_COLOR") ?? "").is_empty()
         cfg.opts.color = use_color && (!windows || WinProbe.enable_vt() != 0)
