@@ -341,20 +341,19 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $exe = Join-Path $env:RUNNER_TEMP "bwinfo-win-stage\bwinfo.exe"
-          $version = (& $exe --version)
-          if ($LASTEXITCODE -ne 0 -or $version -ne "bwinfo $env:VER") { throw "Unexpected app version: $version" }
           if ((Get-Item $exe).VersionInfo.FileVersion -ne "$env:VER.0") { throw "Incorrect Windows file version" }
-          & $exe --help | Select-Object -First 5
-          if ($LASTEXITCODE -ne 0) { throw "--help failed ($LASTEXITCODE)" }
-          $sysText = (& $exe --cli --sys --no-color)
-          if (!$sysText) { throw "Empty --sys output" }
-          if ($LASTEXITCODE -ne 0) { throw "--cli --sys failed ($LASTEXITCODE)" }
-          $jsonText = (& $exe --json) -join "`n"
+          # PowerShell launches a GUI program asynchronously at the end of a
+          # pipeline. Test both redirected child pipes and a real shell pipeline.
+          & .\src\tools\smoke-windows.ps1 -Exe $exe -Panel
+          $version = (& $exe --version | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $version -ne "bwinfo $env:VER") { throw "Unexpected app version ($LASTEXITCODE): $version" }
+          $sysText = & $exe --cli --sys --no-color | Out-String
+          if ($LASTEXITCODE -ne 0 -or !$sysText) { throw "--cli --sys failed ($LASTEXITCODE)" }
+          $jsonText = & $exe --json | Out-String
           if ($LASTEXITCODE -ne 0) { throw "--json failed ($LASTEXITCODE)" }
           $parsed = $jsonText | ConvertFrom-Json
           if (-not $parsed.system.hostname) { throw "--json missing system.hostname" }
-          Write-Host ("JSON smoke OK for host: " + $parsed.system.hostname)
-          & .\src\tools\smoke-windows.ps1 -Exe $exe -Panel
+          Write-Host "JSON and PowerShell pipeline smoke passed"
           # The default can select the panel on a VM without a usable D3D12 adapter.
           # Verify both the launch path and a populated view, not just an HWND.
           foreach ($mode in @("Default", "Panel")) {
