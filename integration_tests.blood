@@ -1,0 +1,56 @@
+namespace bhwinfo
+
+test "Windows firmware walks complete DIMMs and rejects truncated tables" {
+    let bytes = Vec.filled<u8>(39u64, 0u8)
+    bytes[4] = 31u8
+    // A six-byte empty system structure precedes the 25-byte DIMM record.
+    bytes[8] = 1u8
+    bytes[9] = 4u8
+    bytes[14] = 17u8
+    bytes[15] = 23u8
+    bytes[16] = 9u8
+    bytes[27] = 64u8
+    bytes[32] = 34u8
+    let sensors: Vec<SensorInfo> = []
+    append_windows_dimms(mut sensors, bytes, 38)
+    assert sensors.is_empty()
+    append_windows_dimms(mut sensors, bytes, 39)
+    assert sensors.len() == 1
+    assert sensors[0].value.contains("16.0 GiB")
+    assert sensors[0].value.contains("DDR5")
+    assert sensors[0].name == "dmi/17-9"
+    bytes[38] = 65u8
+    append_windows_dimms(mut sensors, bytes, 39)
+    assert sensors.len() == 1
+}
+
+test "XML hardware data escapes markup and preserves non-ASCII text" {
+    let r = empty_hw_report()
+    r.system.hostname = "A&B<host>\x01"
+    r.sensors = [SensorInfo { name: "dev", kind: "thermal", label: "温度", value: "43.5 °C" }]
+    let result = render_xml(r)
+    assert result.contains("<hostname>A&amp;B&lt;host&gt;</hostname>")
+    assert result.contains("<label>温度</label><value>43.5 °C</value>")
+    assert result.contains("<usb></usb>")
+}
+
+test "numeric alert rules are repeatable and scoped by source" {
+    let cfg = parse_args(["--above", "gpu-power=210.5", "--below", "hwmon-fan@case=800"])
+    assert cfg.error.is_empty()
+    let r = empty_hw_report()
+    r.sensors = [
+        SensorInfo { name: "case", kind: "hwmon-fan", label: "Case fan", value: "790 RPM" },
+        SensorInfo { name: "rear", kind: "hwmon-fan", label: "Rear fan", value: "650 RPM" },
+        SensorInfo { name: "gpu", kind: "gpu-power", label: "Board", value: "210.6 W" },
+    ]
+    let active = monitor_alerts(r, cfg)
+    assert active.len() == 2
+    assert active[0].limit == "< 800"
+    assert active[1].limit == "> 210.5"
+    r.sensors[0].value = "N/A"
+    r.sensors[2].value = "210.5 W"
+    assert monitor_alerts(r, cfg).is_empty()
+    assert !parse_args(["--above", "gpu-power=bad"]).error.is_empty()
+    assert !parse_args(["--below", "hwmon-fan@=100"]).error.is_empty()
+    assert !parse_args(["--publish", "state", "--diff", "baseline"]).error.is_empty()
+}

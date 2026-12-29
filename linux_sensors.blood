@@ -1,0 +1,162 @@
+namespace bhwinfo
+
+/// Format integer kernel readings without accepting unavailable or malformed inputs.
+priv fn measured_value(raw: str, units_per_one: u64, unit: str) -> str {
+    let .Some(value) = (try std.num.parse_i64(raw)).ok() else { return "" }
+    let sign = if value < 0 { "-" } else { "" }
+    if units_per_one == 1 { return "$value $unit" }
+    let magnitude = if value < 0 { (0 - (value + 1)).to_u64() + 1 } else { value.to_u64() }
+    if unit == "V" || unit == "A" {
+        let milli = magnitude / (units_per_one / 1000)
+        let fraction = milli % 1000
+        let pad = if fraction < 10 { "00" } else if fraction < 100 { "0" } else { "" }
+        return "${sign}${milli / 1000}.${pad}${fraction} $unit"
+    }
+    "$sign${tenths_text(magnitude.to_f64() / units_per_one.to_f64())} $unit"
+}
+
+priv fn sensor_reading(mut out: Vec<SensorInfo>, move sensor: SensorInfo) {
+    if !sensor.value.is_empty() { out.push(move sensor) }
+}
+
+priv fn hwmon_measurement(channel: str, attr: str, gpu: bool) -> (str, u64, str) {
+    if channel.starts_with("temp") {
+        if attr == "crit" { return ("thermal-limit", 1000, "°C") }
+        if attr == "input" { return (if gpu { "gpu-temp" } else { "hwmon-temp" }, 1000, "°C") }
+    } else if channel.starts_with("power") {
+        if attr == "cap" { return ("watt-limit", 1000000, "W") }
+        if attr == "average" || attr == "input" {
+            return (if gpu { "gpu-power" } else { "hwmon-power" }, 1000000, "W")
+        }
+    } else if attr == "input" {
+        if channel.starts_with("fan") { return (if gpu { "gpu-fan" } else { "hwmon-fan" }, 1, "RPM") }
+        if channel.starts_with("in") { return (if gpu { "gpu-volt" } else { "hwmon-volt" }, 1000, "V") }
+        if channel.starts_with("curr") { return ("hwmon-current", 1000, "A") }
+        if channel.starts_with("freq") { return (if gpu { "gpu-clock" } else { "hwmon-clock" }, 1000000, "MHz") }
+        if channel.starts_with("energy") { return ("hwmon-energy", 1000000, "J") }
+        if channel.starts_with("humidity") { return ("hwmon-humidity", 1000, "%") }
+    }
+    ("", 1, "")
+}
+
+priv fn append_hwmon(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
+    let base = join_root(root, "/sys/class/hwmon")
+    for name in list_sorted_names(base) {
+        let dir = "$base/$name"
+        let chip = read_trimmed("$dir/name")
+        let gpu = chip == "amdgpu" || chip == "nouveau" || chip == "i915" || chip == "xe" || chip == "radeon" || chip == "nvidia"
+        let files = list_sorted_names(dir)
+        for file in files {
+            let .Some(pair) = (try file.split_once("_")).ok() else { continue }
+            let channel = pair.before.clone()
+            let attr = pair.after.clone()
+            let (kind, scale, unit) = hwmon_measurement(channel, attr, gpu)
+            if kind.is_empty() { continue }
+            let value = measured_value(read_trimmed("$dir/$file"), scale, unit)
+            if value.is_empty() { continue }
+            let custom = read_trimmed("$dir/${channel}_label")
+            let desc = if !custom.is_empty() { custom.clone() }
+                else if gpu && channel == "freq1" { "Core" }
+                else if gpu && channel == "freq2" { "Memory" }
+                else { channel.clone() }
+            let suffix = match attr {
+                "crit" => " critical",
+                "cap" => " limit",
+                "average" => " average",
+                _ => "",
+            }
+            let id = if attr == "input" { "$name/$channel" } else { "$name/$file" }
+            out.push(SensorInfo { name: id, kind, label: "$chip $desc$suffix".trim(), value })
+        }
+    }
+}
+
+priv fn gpu_dpm_clock(text: str) -> str {
+    for line in text.lines() {
+        if !line.ends_with("*") { continue }
+        let parts = line.split_whitespace()
+        if parts.len() < 2 { continue }
+        let mhz = parse_leading_u64(parts[1])
+        if mhz > 0 { return "$mhz MHz" }
+    }
+    ""
+}
+
+priv fn append_graphics(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
+    let base = join_root(root, "/sys/class/drm")
+    for name in list_sorted_names(base) {
+        if !name.starts_with("card") || !is_all_digits(name, 4) { continue }
+        let dir = "$base/$name/device"
+        if (try std.num.parse_u64(read_trimmed("$dir/gpu_busy_percent"))).ok() is .Some(busy) {
+            if busy <= 100 { sensor_reading(mut out, SensorInfo { name: name.clone(), kind: "gpu-load", label: "$name GPU load", value: "$busy%" }) }
+        }
+        let total = parse_leading_u64(read_trimmed("$dir/mem_info_vram_total"))
+        if total > 0 {
+            if (try std.num.parse_u64(read_trimmed("$dir/mem_info_vram_used"))).ok() is .Some(used) {
+                let used_mib = tenths_text(used.to_f64() / 1048576.0)
+                let total_mib = tenths_text(total.to_f64() / 1048576.0)
+                sensor_reading(mut out, SensorInfo { name: name.clone(), kind: "gpu-vram", label: "$name VRAM", value: "$used_mib / $total_mib MiB" })
+            }
+        }
+        let core = gpu_dpm_clock(read_trimmed("$dir/pp_dpm_sclk"))
+        if core.is_empty() {
+            core = measured_value(read_trimmed("$base/$name/gt_act_freq_mhz"), 1, "MHz")
+        }
+        sensor_reading(mut out, SensorInfo { name: "$name/core", kind: "gpu-clock", label: "$name Core", value: core })
+        sensor_reading(mut out, SensorInfo { name: "$name/memory", kind: "gpu-clock", label: "$name Memory", value: gpu_dpm_clock(read_trimmed("$dir/pp_dpm_mclk")) })
+    }
+}
+
+priv fn append_cpu_clocks(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
+    let base = join_root(root, "/sys/devices/system/cpu/cpufreq")
+    for name in list_sorted_names(base) {
+        if !name.starts_with("policy") || !is_all_digits(name, 6) { continue }
+        let dir = "$base/$name"
+        let value = measured_value(read_trimmed("$dir/scaling_cur_freq"), 1000, "MHz")
+        if !value.is_empty() {
+            let cpus = read_trimmed("$dir/affected_cpus")
+            let label = if cpus.is_empty() { name.clone() } else { "CPU $cpus" }
+            sensor_reading(mut out, SensorInfo { name: name.clone(), kind: "cpu-clock", label: label, value: value })
+        }
+    }
+}
+
+priv fn append_battery(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
+    let base = join_root(root, "/sys/class/power_supply")
+    for name in list_sorted_names(base) {
+        let dir = "$base/$name"
+        if read_trimmed("$dir/type") != "Battery" { continue }
+        sensor_reading(mut out, SensorInfo { name: name.clone(), kind: "battery-power", label: "$name draw", value: measured_value(read_trimmed("$dir/power_now"), 1000000, "W") })
+        sensor_reading(mut out, SensorInfo { name: name.clone(), kind: "battery-volt", label: "$name voltage", value: measured_value(read_trimmed("$dir/voltage_now"), 1000000, "V") })
+        sensor_reading(mut out, SensorInfo { name: name.clone(), kind: "battery-energy", label: "$name remaining", value: measured_value(read_trimmed("$dir/energy_now"), 1000000, "Wh") })
+        sensor_reading(mut out, SensorInfo { name: name.clone(), kind: "battery-cycles", label: "$name cycles", value: measured_value(read_trimmed("$dir/cycle_count"), 1, "cycles") })
+        for metric in ["energy", "charge"] {
+            let design = parse_leading_u64(read_trimmed("$dir/${metric}_full_design"))
+            let full = parse_leading_u64(read_trimmed("$dir/${metric}_full"))
+            if design > 0 && full > 0 {
+                let health = tenths_text(100.0 * full.to_f64() / design.to_f64())
+                sensor_reading(mut out, SensorInfo { name: name.clone(), kind: "battery-health", label: "$name full vs design", value: "$health%" })
+                break
+            }
+        }
+    }
+}
+
+/// Linux PSI measures the fraction of time that work stalled on a resource.
+priv fn append_pressure(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
+    let base = join_root(root, "/proc/pressure")
+    for resource in ["cpu", "memory", "io"] {
+        let text = read_trimmed("$base/$resource")
+        if !text.starts_with("some ") { continue }
+        let line = text.lines()[0].clone()
+        for field in line.split_whitespace() {
+            if (try field.strip_prefix("avg10=")).ok() is .Some(value) {
+                let .Some(pct) = (try std.num.parse_f64(value)).ok() else { continue }
+                if pct >= 0.0 && pct <= 100.0 {
+                    sensor_reading(mut out, SensorInfo { name: "psi/$resource", kind: "pressure", label: "$resource stalls • 10s", value: "$value%" })
+                }
+                break
+            }
+        }
+    }
+}

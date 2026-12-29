@@ -15,9 +15,9 @@ Package {
             c_sources: ["win_probe_stubs.c"]
         }
         windows: Link {
-            c_sources: ["win_probe.c"]
+            c_sources: ["win_probe.c", "win_panel.c"]
             c_flags: ["-DWIN32_LEAN_AND_MEAN", "-D_WIN32_WINNT=0x0A00"]
-            libs: ["advapi32", "iphlpapi", "setupapi", "psapi", "pdh", "dxgi"]
+            libs: ["advapi32", "iphlpapi", "setupapi", "psapi", "pdh", "dxgi", "shell32", "gdi32", "user32"]
         }
     } }
 }

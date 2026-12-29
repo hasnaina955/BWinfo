@@ -11,6 +11,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <winioctl.h>
+#include <batclass.h>
 #include <iphlpapi.h>
 #include <netioapi.h>
 #include <setupapi.h>
@@ -116,7 +117,7 @@ static int reg_read_str(HKEY root, const wchar_t *subkey, const wchar_t *value, 
     wchar_t wbuf[512];
     DWORD sz = sizeof(wbuf) - sizeof(wchar_t);
     DWORD type = 0;
-    LONG rc = RegGetValueW(root, subkey, value, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, &type, wbuf, &sz);
+    LONG rc = RegGetValueW(root, subkey, value, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, &type, wbuf, &sz);
     if (rc != ERROR_SUCCESS) return 0;
     wbuf[511] = L'\0';
     wide_to_utf8(wbuf, out, out_cap);
@@ -272,7 +273,17 @@ static void emit_system(StrBuf *sb) {
     sb_str(sb, "}");
 }
 
-static void emit_cpu(StrBuf *sb) {
+// Keep only aggregate topology from the full scan. Windows numbers heterogeneous
+// core classes by relative performance, without assigning marketing names.
+typedef struct {
+    struct {
+        uint64_t bytes;
+        unsigned count;
+    } caches[5][3];  // Levels 1–4, indexed by CacheUnified/Instruction/Data.
+    unsigned classes[256];
+} CpuTopology;
+
+static void emit_cpu(StrBuf *sb, CpuTopology *topology) {
     char vendor[64] = "", model[256] = "", family[32] = "", model_num[32] = "", stepping[32] = "";
     char microcode[64] = "", mhz[32] = "", addr_sizes[96] = "", virt[64] = "";
     uint64_t sockets = 0, phys_cores = 0, log_threads = 0, cache_kb = 0, flags_count = 0;
@@ -341,6 +352,16 @@ static void emit_cpu(StrBuf *sb) {
     }
     __cpuid(info, (int)0x80000000u);
     uint32_t max_ext = (uint32_t)info[0];
+    // ProcessorNameString can be absent in a guest or a restricted session.
+    // CPUID reports the brand as three consecutive 16-byte ASCII chunks.
+    if (!model[0] && max_ext >= 0x80000004u) {
+        for (uint32_t i = 0; i < 3; ++i) {
+            __cpuid(info, (int)(0x80000002u + i));
+            memcpy(model + 16 * i, info, 16);
+        }
+        model[48] = 0;
+        trim_inplace(model);
+    }
     if (max_ext >= 0x80000001u) {
         __cpuid(info, (int)0x80000001u);
         uint32_t ecx = (uint32_t)info[2];
@@ -363,18 +384,29 @@ static void emit_cpu(StrBuf *sb) {
         uint8_t *buf = (uint8_t *)malloc(len);
         if (buf && GetLogicalProcessorInformationEx(RelationAll, (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)buf, &len)) {
             DWORD off = 0;
-            while (off + sizeof(DWORD) * 2 <= len) {
+            while (len - off >= 2 * sizeof(DWORD)) {
                 PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX p = (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)(buf + off);
-                if (p->Size == 0) break;
+                if (p->Size < 2 * sizeof(DWORD) || p->Size > len - off) break;
                 if (p->Relationship == RelationProcessorPackage) {
                     sockets++;
                 } else if (p->Relationship == RelationProcessorCore) {
+                    const size_t masks = offsetof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Processor.GroupMask);
+                    if (p->Size < masks || p->Processor.GroupCount > (p->Size - masks) / sizeof(GROUP_AFFINITY))
+                        break;
                     phys_cores++;
+                    topology->classes[p->Processor.EfficiencyClass]++;
                     for (WORD g = 0; g < p->Processor.GroupCount; g++) {
                         KAFFINITY m = p->Processor.GroupMask[g].Mask;
                         while (m) { log_threads += (m & 1); m >>= 1; }
                     }
                 } else if (p->Relationship == RelationCache) {
+                    if (p->Size < offsetof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Cache) + sizeof(CACHE_RELATIONSHIP))
+                        break;
+                    unsigned level = p->Cache.Level, type = (unsigned)p->Cache.Type;
+                    if (level > 0 && level < ARRAYSIZE(topology->caches) && type <= CacheData && p->Cache.CacheSize) {
+                        topology->caches[level][type].count++;
+                        topology->caches[level][type].bytes += p->Cache.CacheSize;
+                    }
                     if (p->Cache.Level == 3) l3_kb += p->Cache.CacheSize / 1024u;
                     else if (p->Cache.Level == 2) l2_kb += p->Cache.CacheSize / 1024u;
                 }
@@ -466,7 +498,19 @@ static const char *bus_type_kind(STORAGE_BUS_TYPE bt, int rotational, int has_se
     return rotational ? "HDD" : "SSD";
 }
 
+// Read the standard NVMe SMART/health page for drives discovered in emit_disks.
+// Keep health checks off the fast path between polls, even at high UI refresh rates.
+typedef struct {
+    int present;
+    int valid;
+    ULONGLONG next_poll;
+    uint8_t log[512];
+} NvmeHealth;
+
+static NvmeHealth nvme[32];
+
 static void emit_disks(StrBuf *sb) {
+    memset(nvme, 0, sizeof(nvme));
     VolMap maps[26];
     int nmaps = 0;
     DWORD drives = GetLogicalDrives();
@@ -495,7 +539,7 @@ static void emit_disks(StrBuf *sb) {
 
     sb_str(sb, ",\"disks\":[");
     int first = 1;
-    for (DWORD idx = 0; idx < 32; idx++) {
+    for (DWORD idx = 0; idx < ARRAYSIZE(nvme); idx++) {
         wchar_t path[64];
         swprintf(path, 64, L"\\\\.\\PhysicalDrive%lu", (unsigned long)idx);
         HANDLE h = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
@@ -522,6 +566,7 @@ static void emit_disks(StrBuf *sb) {
             STORAGE_DEVICE_DESCRIPTOR *dd = (STORAGE_DEVICE_DESCRIPTOR *)dbuf;
             removable = dd->RemovableMedia ? 1 : 0;
             bt = dd->BusType;
+            nvme[idx].present = bt == BusTypeNvme;
             if (dd->VendorIdOffset && dd->VendorIdOffset < ret) {
                 strncpy(vendor, (const char *)(dbuf + dd->VendorIdOffset), sizeof(vendor) - 1);
                 trim_inplace(vendor);
@@ -849,6 +894,199 @@ static void emit_sensor_item(StrBuf *sb, int *first, const char *name, const cha
     sb_str(sb, "}");
 }
 
+static void emit_topology(StrBuf *sb, int *first, const CpuTopology *topology) {
+    static const char *types[] = { "unified", "instruction", "data" };
+    char name[48], label[80], value[96];
+    for (unsigned level = 1; level < ARRAYSIZE(topology->caches); level++) {
+        for (unsigned type = 0; type < ARRAYSIZE(types); type++) {
+            unsigned count = topology->caches[level][type].count;
+            if (!count) continue;
+            snprintf(name, sizeof(name), "cpu/l%u/%s", level, types[type]);
+            snprintf(label, sizeof(label), "L%u %s cache", level, types[type]);
+            snprintf(value, sizeof(value), "%llu KiB total across %u instance%s",
+                     (unsigned long long)(topology->caches[level][type].bytes / 1024), count, count == 1 ? "" : "s");
+            emit_sensor_item(sb, first, name, "cache-info", label, value);
+        }
+    }
+    unsigned classes = 0;
+    for (unsigned i = 0; i < ARRAYSIZE(topology->classes); i++) {
+        if (topology->classes[i]) classes++;
+    }
+    if (classes < 2) return;
+    for (unsigned i = 0; i < ARRAYSIZE(topology->classes); i++) {
+        unsigned count = topology->classes[i];
+        if (!count) continue;
+        snprintf(name, sizeof(name), "cpu/class%u", i);
+        snprintf(label, sizeof(label), "CPU efficiency class %u", i);
+        snprintf(value, sizeof(value), "%u physical core%s", count, count == 1 ? "" : "s");
+        emit_sensor_item(sb, first, name, "topology-info", label, value);
+    }
+}
+
+// A single cached PDH query feeds all instances, including multi-socket systems.
+// Rate counters have no valid reading until two samples have been collected.
+typedef struct {
+    const wchar_t *path;
+    const char *kind;
+    const char *description;
+    const char *unit;
+    double divisor;
+    PDH_HCOUNTER handle;
+} Metric;
+
+static Metric metrics[] = {
+    {L"\\Processor Information(*)\\% Processor Time", "cpu-core-load", "CPU", "%", 1.0, NULL},
+    {L"\\Processor Information(*)\\Processor Frequency", "cpu-clock", "CPU clock", " MHz", 1.0, NULL},
+    {L"\\PhysicalDisk(*)\\Disk Read Bytes/sec", "disk-read", "Read", " MiB/s", 1048576.0, NULL},
+    {L"\\PhysicalDisk(*)\\Disk Write Bytes/sec", "disk-write", "Write", " MiB/s", 1048576.0, NULL},
+    {L"\\PhysicalDisk(*)\\Current Disk Queue Length", "disk-queue", "Disk queue", "", 1.0, NULL},
+    {L"\\Network Interface(*)\\Bytes Received/sec", "net-rx", "Receive", " MiB/s", 1048576.0, NULL},
+    {L"\\Network Interface(*)\\Bytes Sent/sec", "net-tx", "Transmit", " MiB/s", 1048576.0, NULL},
+};
+
+static void emit_metric(StrBuf *sb, int *first, const Metric *metric) {
+    if (!metric->handle) return;
+    DWORD size = 0, count = 0;
+    if (PdhGetFormattedCounterArrayW(metric->handle, PDH_FMT_DOUBLE, &size, &count, NULL) != (PDH_STATUS)PDH_MORE_DATA ||
+        size == 0 || size > 4 * 1024 * 1024) return;
+    PDH_FMT_COUNTERVALUE_ITEM_W *items = malloc(size);
+    if (!items) return;
+    if (PdhGetFormattedCounterArrayW(metric->handle, PDH_FMT_DOUBLE, &size, &count, items) == ERROR_SUCCESS) {
+        for (DWORD i = 0; i < count; i++) {
+            const PDH_FMT_COUNTERVALUE *reading = &items[i].FmtValue;
+            if (reading->CStatus != PDH_CSTATUS_VALID_DATA && reading->CStatus != PDH_CSTATUS_NEW_DATA) continue;
+            if (!items[i].szName || wcsstr(items[i].szName, L"_Total") || !(reading->doubleValue >= 0.0)) continue;
+            char instance[512], name[544], label[544], value[64];
+            wide_to_utf8(items[i].szName, instance, sizeof(instance));
+            if (!instance[0]) continue;
+            // Match the device names used in inventory and the per-core chart.
+            if (!strcmp(metric->kind, "cpu-core-load") || !strcmp(metric->kind, "cpu-clock")) {
+                snprintf(name, sizeof(name), "cpu%s", instance);
+            } else if (!strncmp(metric->kind, "disk-", 5) && instance[0] >= '0' && instance[0] <= '9') {
+                snprintf(name, sizeof(name), "PhysicalDrive%lu", strtoul(instance, NULL, 10));
+            } else {
+                snprintf(name, sizeof(name), "%s/%s", metric->kind, instance);
+            }
+            snprintf(label, sizeof(label), "%s %s", metric->description, instance);
+            snprintf(value, sizeof(value), "%.1f%s", reading->doubleValue / metric->divisor, metric->unit);
+            emit_sensor_item(sb, first, name, metric->kind, label, value);
+        }
+    }
+    free(items);
+}
+
+static int read_nvme_health(DWORD index, uint8_t log[512]) {
+    wchar_t path[64];
+    swprintf(path, 64, L"\\\\.\\PhysicalDrive%lu", (unsigned long)index);
+    HANDLE drive = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (drive == INVALID_HANDLE_VALUE) return 0;
+    struct {
+        STORAGE_PROTOCOL_DATA_DESCRIPTOR descriptor;
+        uint8_t page[512];
+    } response = {0};
+    STORAGE_PROPERTY_QUERY *query = (STORAGE_PROPERTY_QUERY *)&response;
+    query->PropertyId = StorageDeviceProtocolSpecificProperty;
+    query->QueryType = PropertyStandardQuery;
+    STORAGE_PROTOCOL_SPECIFIC_DATA *p = &response.descriptor.ProtocolSpecificData;
+    p->ProtocolType = ProtocolTypeNvme;
+    p->DataType = NVMeDataTypeLogPage;
+    p->ProtocolDataRequestValue = 2;
+    p->ProtocolDataOffset = sizeof(*p);
+    p->ProtocolDataLength = sizeof(response.page);
+    DWORD bytes = 0;
+    BOOL ok = DeviceIoControl(drive, IOCTL_STORAGE_QUERY_PROPERTY, &response, sizeof(response),
+                               &response, sizeof(response), &bytes, NULL);
+    CloseHandle(drive);
+    if (!ok || bytes < sizeof(response) || response.descriptor.Version != sizeof(response.descriptor) ||
+        response.descriptor.Size < sizeof(response.descriptor) || p->ProtocolDataOffset != sizeof(*p) ||
+        p->ProtocolDataLength < sizeof(response.page)) return 0;
+    // Some USB/RAID bridges succeed with a dummy page of zeroes or all ones.
+    unsigned different = 0;
+    for (size_t i = 1; i < sizeof(response.page); i++) different |= response.page[0] ^ response.page[i];
+    if (!different) return 0;
+    memcpy(log, response.page, sizeof(response.page));
+    return 1;
+}
+
+static void emit_nvme_lifetime(StrBuf *sb, int *first, const char *drive, const uint8_t page[512]) {
+    // NVMe SMART / Health Information log page 02h. These fields are unsigned
+    // 128-bit little-endian values. Refuse an out-of-range high word instead
+    // of wrapping it into a plausible 64-bit lifetime counter.
+    static const struct {
+        unsigned offset;
+        const char *kind;
+        const char *label;
+        const char *unit;
+    } counters[] = {
+        { 32, "disk-total-read", "host reads", "TB" },
+        { 48, "disk-total-written", "host writes", "TB" },
+        { 96, "disk-busy-time", "controller busy", "min" },
+        { 112, "disk-power-cycles", "power cycles", "cycles" },
+        { 128, "disk-power-hours", "power on", "h" },
+        { 144, "disk-unsafe-shutdowns", "unsafe shutdowns", "events" },
+        { 160, "disk-media-errors", "media errors", "errors" },
+        { 176, "disk-error-entries", "error log entries", "entries" },
+    };
+    char name[64], label[96], value[64];
+    for (size_t i = 0; i < ARRAYSIZE(counters); i++) {
+        uint64_t low = 0, high = 0;
+        memcpy(&low, page + counters[i].offset, sizeof(low));
+        memcpy(&high, page + counters[i].offset + 8, sizeof(high));
+        if (high != 0) continue;
+        if (counters[i].offset == 32 || counters[i].offset == 48) {
+            // Each unit is 1,000 x 512 bytes. Zero means not reported.
+            if (!low) continue;
+            snprintf(value, sizeof(value), "%.3f TB", (double)low * 512000.0 / 1.0e12);
+        } else {
+            snprintf(value, sizeof(value), "%llu %s", (unsigned long long)low, counters[i].unit);
+        }
+        snprintf(label, sizeof(label), "%s %s", drive, counters[i].label);
+        emit_sensor_item(sb, first, drive, counters[i].kind, label, value);
+    }
+    // Optional temperature sensors 1–8 are integer kelvin, zero if unsupported.
+    for (unsigned i = 0; i < 8; i++) {
+        unsigned offset = 200 + i * 2;
+        unsigned kelvin = page[offset] | ((unsigned)page[offset + 1] << 8);
+        if (!kelvin || kelvin == 65535) continue;
+        snprintf(name, sizeof(name), "%s/temp%u", drive, i + 1);
+        snprintf(label, sizeof(label), "%s sensor %u", drive, i + 1);
+        snprintf(value, sizeof(value), "%.1f °C", (double)kelvin - 273.15);
+        emit_sensor_item(sb, first, name, "disk-temp", label, value);
+    }
+}
+
+static void emit_drive_health(StrBuf *sb, int *first) {
+    ULONGLONG now = GetTickCount64();
+    for (DWORD i = 0; i < ARRAYSIZE(nvme); i++) {
+        NvmeHealth *drive = &nvme[i];
+        if (!drive->present) continue;
+        if (now >= drive->next_poll) {
+            drive->valid = read_nvme_health(i, drive->log);
+            drive->next_poll = now + 30000;
+        }
+        if (!drive->valid) continue;
+        const uint8_t *page = drive->log;
+        char name[48], label[96], value[64];
+        snprintf(name, sizeof(name), "PhysicalDrive%lu", (unsigned long)i);
+        unsigned kelvin = page[1] | ((unsigned)page[2] << 8);
+        if (kelvin > 0 && kelvin != 65535) {
+            snprintf(value, sizeof(value), "%.1f °C", (double)kelvin - 273.15);
+            snprintf(label, sizeof(label), "%s composite", name);
+            emit_sensor_item(sb, first, name, "disk-temp", label, value);
+        }
+        snprintf(label, sizeof(label), "%s endurance used", name);
+        snprintf(value, sizeof(value), "%u%%", (unsigned)page[5]);
+        emit_sensor_item(sb, first, name, "disk-wear", label, value);
+        snprintf(label, sizeof(label), "%s available spare", name);
+        snprintf(value, sizeof(value), "%u%%", (unsigned)page[3]);
+        emit_sensor_item(sb, first, name, "disk-spare", label, value);
+        snprintf(label, sizeof(label), "%s SMART warning flags", name);
+        snprintf(value, sizeof(value), "%u", (unsigned)page[0]);
+        emit_sensor_item(sb, first, name, "disk-warning", label, value);
+        emit_nvme_lifetime(sb, first, name, page);
+    }
+}
+
 /* AMD ADL (atiadlxx.dll) */
 typedef void *(*ADL_Alloc_Fn)(int);
 typedef int (*ADL2_Main_Control_Create_Fn)(ADL_Alloc_Fn, int, void **);
@@ -1087,6 +1325,10 @@ static void emit_nvml_sensors(StrBuf *sb, int *first) {
                 snprintf(label, sizeof(label), "%s Load", gname);
                 snprintf(val, sizeof(val), "%u%%", ut.gpu);
                 emit_sensor_item(sb, first, sname, "gpu-load", label, val);
+                snprintf(sname, sizeof(sname), "nv%u/memory_load", i);
+                snprintf(label, sizeof(label), "%s Memory controller", gname);
+                snprintf(val, sizeof(val), "%u%%", ut.memory);
+                emit_sensor_item(sb, first, sname, "gpu-memory-load", label, val);
             }
         }
         if (pPwr && pPwr(dev, &u) == 0) {
@@ -1101,26 +1343,48 @@ static void emit_nvml_sensors(StrBuf *sb, int *first) {
             snprintf(val, sizeof(val), "%u MHz", u);
             emit_sensor_item(sb, first, sname, "gpu-clock", label, val);
         }
+        if (pClk && pClk(dev, 2, &u) == 0) { // NVML_CLOCK_MEM
+            snprintf(sname, sizeof(sname), "nv%u/clk_mem", i);
+            snprintf(label, sizeof(label), "%s Memory Clock", gname);
+            snprintf(val, sizeof(val), "%u MHz", u);
+            emit_sensor_item(sb, first, sname, "gpu-clock", label, val);
+        }
     }
 }
 
 /* DXGI Dedicated VRAM + PDH Dedicated Usage & ACPI Thermal Zones (cached query) */
-static void emit_dxgi_and_pdh_sensors(StrBuf *sb, int *first) {
-    static int dxgi_done = 0;
-    static char gpu_name[256] = "";
-    static uint64_t total_vram = 0;
-    if (!dxgi_done) {
-        dxgi_done = 1;
+typedef struct {
+    LUID luid;
+    uint64_t dedicated;
+    char description[512];
+} GpuAdapter;
+
+static void emit_dxgi_and_pdh_sensors(StrBuf *sb, int *first, int live) {
+    static GpuAdapter adapters[16];
+    static unsigned count = 0;
+    static int scanned = 0;
+    if (!live || !scanned) {
+        count = 0;
+        scanned = 1;
         IDXGIFactory1 *fac = NULL;
         if (SUCCEEDED(CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&fac)) && fac) {
-            IDXGIAdapter1 *adp = NULL;
-            for (UINT i = 0; fac->lpVtbl->EnumAdapters1(fac, i, &adp) != DXGI_ERROR_NOT_FOUND; i++) {
+            for (UINT i = 0; count < ARRAYSIZE(adapters); i++) {
+                IDXGIAdapter1 *adp = NULL;
+                if (FAILED(fac->lpVtbl->EnumAdapters1(fac, i, &adp)) || !adp) break;
                 DXGI_ADAPTER_DESC1 desc;
-                if (SUCCEEDED(adp->lpVtbl->GetDesc1(adp, &desc))) {
-                    if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0 && desc.DedicatedVideoMemory > total_vram) {
-                        total_vram = (uint64_t)desc.DedicatedVideoMemory;
-                        wide_to_utf8(desc.Description, gpu_name, sizeof(gpu_name));
-                    }
+                if (SUCCEEDED(adp->lpVtbl->GetDesc1(adp, &desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+                    GpuAdapter *gpu = &adapters[count];
+                    gpu->luid = desc.AdapterLuid;
+                    gpu->dedicated = desc.DedicatedVideoMemory;
+                    wide_to_utf8(desc.Description, gpu->description, sizeof(gpu->description));
+                    char name[48], label[64], value[640];
+                    snprintf(name, sizeof(name), "gpu%u", count);
+                    snprintf(label, sizeof(label), "GPU %u memory", count);
+                    snprintf(value, sizeof(value), "%s • %llu MiB dedicated • %llu MiB shared limit",
+                             gpu->description, (unsigned long long)(gpu->dedicated >> 20),
+                             (unsigned long long)(desc.SharedSystemMemory >> 20));
+                    if (!live) emit_sensor_item(sb, first, name, "graphics-info", label, value);
+                    count++;
                 }
                 adp->lpVtbl->Release(adp);
             }
@@ -1135,6 +1399,10 @@ static void emit_dxgi_and_pdh_sensors(StrBuf *sb, int *first) {
     if (!pdh_done) {
         pdh_done = 1;
         if (PdhOpenQueryW(NULL, 0, &q) == ERROR_SUCCESS && q) {
+            for (size_t i = 0; i < ARRAYSIZE(metrics); i++) {
+                if (PdhAddEnglishCounterW(q, metrics[i].path, 0, &metrics[i].handle) != ERROR_SUCCESS)
+                    metrics[i].handle = NULL;
+            }
             if (PdhAddEnglishCounterW(q, L"\\GPU Adapter Memory(*)\\Dedicated Usage", 0, &hc_vram) != ERROR_SUCCESS) {
                 hc_vram = NULL;
             }
@@ -1146,19 +1414,32 @@ static void emit_dxgi_and_pdh_sensors(StrBuf *sb, int *first) {
         }
     }
 
-    uint64_t used_vram = 0;
     if (q && PdhCollectQueryData(q) == ERROR_SUCCESS) {
+        for (size_t i = 0; i < ARRAYSIZE(metrics); i++) emit_metric(sb, first, &metrics[i]);
         if (hc_vram) {
             DWORD bsz = 0, icnt = 0;
             PdhGetFormattedCounterArrayW(hc_vram, PDH_FMT_LARGE, &bsz, &icnt, NULL);
-            if (bsz > 0) {
-                PDH_FMT_COUNTERVALUE_ITEM_W *items = (PDH_FMT_COUNTERVALUE_ITEM_W *)malloc(bsz);
+            if (bsz > 0 && bsz <= 4 * 1024 * 1024) {
+                PDH_FMT_COUNTERVALUE_ITEM_W *items = malloc(bsz);
                 if (items && PdhGetFormattedCounterArrayW(hc_vram, PDH_FMT_LARGE, &bsz, &icnt, items) == ERROR_SUCCESS) {
                     for (DWORD i = 0; i < icnt; i++) {
-                        if (items[i].FmtValue.CStatus == ERROR_SUCCESS && items[i].FmtValue.largeValue > 0) {
-                            if ((uint64_t)items[i].FmtValue.largeValue > used_vram) {
-                                used_vram = (uint64_t)items[i].FmtValue.largeValue;
-                            }
+                        const PDH_FMT_COUNTERVALUE *reading = &items[i].FmtValue;
+                        if (reading->CStatus != PDH_CSTATUS_VALID_DATA && reading->CStatus != PDH_CSTATUS_NEW_DATA) continue;
+                        if (reading->largeValue < 0 || !items[i].szName) continue;
+                        // Match the graphics adapter LUID, never the largest usage
+                        // and largest capacity independently on hybrid systems.
+                        unsigned hi, lo, physical;
+                        if (swscanf(items[i].szName, L"luid_%x_%x_phys_%u", &hi, &lo, &physical) != 3 || physical != 0) continue;
+                        for (unsigned j = 0; j < count; j++) {
+                            const GpuAdapter *gpu = &adapters[j];
+                            if (!gpu->dedicated || (DWORD)gpu->luid.HighPart != hi || gpu->luid.LowPart != lo) continue;
+                            char name[48], label[544], value[96];
+                            snprintf(name, sizeof(name), "gpu%u/vram", j);
+                            snprintf(label, sizeof(label), "%s VRAM", gpu->description);
+                            snprintf(value, sizeof(value), "%.1f / %.1f MiB",
+                                     (double)reading->largeValue / 1048576.0, (double)gpu->dedicated / 1048576.0);
+                            emit_sensor_item(sb, first, name, "gpu-vram", label, value);
+                            break;
                         }
                     }
                 }
@@ -1169,11 +1450,12 @@ static void emit_dxgi_and_pdh_sensors(StrBuf *sb, int *first) {
         if (hc_tz) {
             DWORD bsz = 0, icnt = 0;
             PdhGetFormattedCounterArrayW(hc_tz, PDH_FMT_DOUBLE, &bsz, &icnt, NULL);
-            if (bsz > 0) {
+            if (bsz > 0 && bsz <= 4 * 1024 * 1024) {
                 PDH_FMT_COUNTERVALUE_ITEM_W *items = (PDH_FMT_COUNTERVALUE_ITEM_W *)malloc(bsz);
                 if (items && PdhGetFormattedCounterArrayW(hc_tz, PDH_FMT_DOUBLE, &bsz, &icnt, items) == ERROR_SUCCESS) {
                     for (DWORD i = 0; i < icnt; i++) {
-                        if (items[i].FmtValue.CStatus == ERROR_SUCCESS && items[i].FmtValue.doubleValue > 2000.0) {
+                        if ((items[i].FmtValue.CStatus == PDH_CSTATUS_VALID_DATA || items[i].FmtValue.CStatus == PDH_CSTATUS_NEW_DATA) &&
+                            items[i].szName && items[i].FmtValue.doubleValue > 2000.0) {
                             double c = (items[i].FmtValue.doubleValue / 10.0) - 273.15;
                             char tzname[128], label[160], val[32];
                             wide_to_utf8(items[i].szName, tzname, sizeof(tzname));
@@ -1186,19 +1468,6 @@ static void emit_dxgi_and_pdh_sensors(StrBuf *sb, int *first) {
                 free(items);
             }
         }
-    }
-
-    if (total_vram > 0) {
-        char label[320], val[96];
-        snprintf(label, sizeof(label), "%s VRAM", gpu_name[0] ? gpu_name : "GPU");
-        double total_gib = (double)total_vram / (1024.0 * 1024.0 * 1024.0);
-        if (used_vram > 0) {
-            double used_gib = (double)used_vram / (1024.0 * 1024.0 * 1024.0);
-            snprintf(val, sizeof(val), "%.1f / %.1f GiB", used_gib, total_gib);
-        } else {
-            snprintf(val, sizeof(val), "%.1f GiB", total_gib);
-        }
-        emit_sensor_item(sb, first, "gpu0/vram", "gpu-vram", label, val);
     }
 }
 
@@ -1244,16 +1513,17 @@ static void emit_hwinfo_shm_sensors(StrBuf *sb, int *first) {
                 size_t total = (size_t)hdr->dwOffsetOfReadingSection + (size_t)hdr->dwSizeOfReadingElement * (size_t)hdr->dwNumReadingElements;
                 if (total <= mbi.RegionSize) {
                     DWORD limit = hdr->dwNumReadingElements;
-                    if (limit > 64) limit = 64;
                     for (DWORD i = 0; i < limit; i++) {
                         const HwinfoReading_t *rd = (const HwinfoReading_t *)(base + hdr->dwOffsetOfReadingSection + (size_t)i * hdr->dwSizeOfReadingElement);
                         const char *kind = NULL;
                         if (rd->tReading == 1) kind = "hwinfo-temp";
                         else if (rd->tReading == 2) kind = "hwinfo-volt";
                         else if (rd->tReading == 3) kind = "hwinfo-fan";
+                        else if (rd->tReading == 4) kind = "hwinfo-current";
                         else if (rd->tReading == 5) kind = "hwinfo-power";
                         else if (rd->tReading == 6) kind = "hwinfo-clock";
                         else if (rd->tReading == 7) kind = "hwinfo-usage";
+                        else if (rd->tReading == 8) kind = "hwinfo-other";
                         else continue;
                         char lbl[129], unit[17], sname[32], val[64];
                         memcpy(lbl, rd->szLabelUser[0] ? rd->szLabelUser : rd->szLabelOrig, 128);
@@ -1273,7 +1543,156 @@ static void emit_hwinfo_shm_sensors(StrBuf *sb, int *first) {
     CloseHandle(h);
 }
 
-static void emit_sensors(StrBuf *sb) {
+// Active display modes and adapter names are inventory, independent of GPU vendor APIs.
+static void emit_displays(StrBuf *sb, int *first) {
+    for (DWORD index = 0; ; index++) {
+        DISPLAY_DEVICEW device = {0};
+        device.cb = sizeof(device);
+        if (!EnumDisplayDevicesW(NULL, index, &device, 0)) break;
+        if (!(device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)) continue;
+
+        DEVMODEW mode = {0};
+        mode.dmSize = sizeof(mode);
+        if (!EnumDisplaySettingsW(device.DeviceName, ENUM_CURRENT_SETTINGS, &mode)) continue;
+        char name[128], adapter[512], screen[512] = "Display", value[96];
+        wide_to_utf8(device.DeviceName, name, sizeof(name));
+        wide_to_utf8(device.DeviceString, adapter, sizeof(adapter));
+        DISPLAY_DEVICEW monitor = {0};
+        monitor.cb = sizeof(monitor);
+        if (EnumDisplayDevicesW(device.DeviceName, 0, &monitor, 0))
+            wide_to_utf8(monitor.DeviceString, screen, sizeof(screen));
+        snprintf(value, sizeof(value), "%lux%lu", (unsigned long)mode.dmPelsWidth, (unsigned long)mode.dmPelsHeight);
+        if (mode.dmDisplayFrequency > 1) {
+            size_t len = strlen(value);
+            snprintf(value + len, sizeof(value) - len, " at %lu Hz", (unsigned long)mode.dmDisplayFrequency);
+        }
+        emit_sensor_item(sb, first, name, "display-info", screen, value);
+        emit_sensor_item(sb, first, name, "graphics-info", name, adapter);
+    }
+}
+
+uint64_t bhwinfo_win_firmware(uint8_t *buf, size_t len) {
+    // 'RSMB' is the Windows raw SMBIOS firmware provider.
+    return GetSystemFirmwareTable(0x52534D42u, 0, buf, (DWORD)len);
+}
+
+typedef struct {
+    DWORD index;
+    BATTERY_INFORMATION info;
+    BATTERY_STATUS status;
+    int has_status;
+    ULONG temperature;
+} BatterySample;
+
+static int read_battery(HANDLE handle, BatterySample *sample) {
+    DWORD bytes = 0;
+    ULONG timeout = 0;
+    BATTERY_QUERY_INFORMATION query = {0};
+    if (!DeviceIoControl(handle, IOCTL_BATTERY_QUERY_TAG, &timeout, sizeof(timeout),
+                         &query.BatteryTag, sizeof(query.BatteryTag), &bytes, NULL) ||
+        bytes != sizeof(query.BatteryTag) || !query.BatteryTag) return 0;
+
+    query.InformationLevel = BatteryInformation;
+    if (!DeviceIoControl(handle, IOCTL_BATTERY_QUERY_INFORMATION, &query, sizeof(query),
+                         &sample->info, sizeof(sample->info), &bytes, NULL) ||
+        bytes != sizeof(sample->info) || !(sample->info.Capabilities & BATTERY_SYSTEM_BATTERY)) return 0;
+
+    BATTERY_WAIT_STATUS wait = {0};
+    wait.BatteryTag = query.BatteryTag;
+    sample->has_status = DeviceIoControl(handle, IOCTL_BATTERY_QUERY_STATUS, &wait, sizeof(wait),
+                                        &sample->status, sizeof(sample->status), &bytes, NULL) &&
+                         bytes == sizeof(sample->status);
+    query.InformationLevel = BatteryTemperature;
+    if (!DeviceIoControl(handle, IOCTL_BATTERY_QUERY_INFORMATION, &query, sizeof(query),
+                         &sample->temperature, sizeof(sample->temperature), &bytes, NULL) ||
+        bytes != sizeof(sample->temperature)) sample->temperature = 0;
+    return 1;
+}
+
+static unsigned scan_batteries(BatterySample *samples, unsigned capacity) {
+    // GUID_DEVICE_BATTERY, local to avoid requiring the Windows DDK's GUID library.
+    static const GUID battery_class = { 0x72631e54, 0x78a4, 0x11d0, {0xbc,0xf7,0x00,0xaa,0x00,0xb7,0xb3,0x2a} };
+    HDEVINFO devices = SetupDiGetClassDevsW(&battery_class, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+    if (devices == INVALID_HANDLE_VALUE) return 0;
+    unsigned count = 0;
+    for (DWORD i = 0; count < capacity; i++) {
+        SP_DEVICE_INTERFACE_DATA iface = {0};
+        iface.cbSize = sizeof(iface);
+        if (!SetupDiEnumDeviceInterfaces(devices, NULL, &battery_class, i, &iface)) break;
+        DWORD size = 0;
+        SetupDiGetDeviceInterfaceDetailW(devices, &iface, NULL, 0, &size, NULL);
+        if (size < sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W) || size > 65536) continue;
+        SP_DEVICE_INTERFACE_DETAIL_DATA_W *path = malloc(size);
+        if (!path) break;
+        path->cbSize = sizeof(*path);
+        HANDLE handle = INVALID_HANDLE_VALUE;
+        if (SetupDiGetDeviceInterfaceDetailW(devices, &iface, path, size, NULL, NULL)) {
+            handle = CreateFileW(path->DevicePath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                 NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        }
+        free(path);
+        if (handle == INVALID_HANDLE_VALUE) continue;
+        BatterySample sample = {0};
+        sample.index = i;
+        if (read_battery(handle, &sample)) samples[count++] = sample;
+        CloseHandle(handle);
+    }
+    SetupDiDestroyDeviceInfoList(devices);
+    return count;
+}
+
+static void battery_metric(StrBuf *sb, int *first, const char *id, const char *kind,
+                           const char *metric, double reading, int decimals, const char *unit) {
+    char label[96], value[64];
+    snprintf(label, sizeof(label), "%s %s", id, metric);
+    snprintf(value, sizeof(value), "%.*f%s", decimals, reading, unit);
+    emit_sensor_item(sb, first, id, kind, label, value);
+}
+
+static void emit_battery(StrBuf *sb, int *first, const BatterySample *sample) {
+    char id[32];
+    snprintf(id, sizeof(id), "BAT%lu", (unsigned long)sample->index);
+    const BATTERY_INFORMATION *info = &sample->info;
+    const BATTERY_STATUS *status = &sample->status;
+    const int absolute = !(info->Capabilities & BATTERY_CAPACITY_RELATIVE);
+    const int design = info->DesignedCapacity && info->DesignedCapacity != BATTERY_UNKNOWN_CAPACITY;
+    const int full = info->FullChargedCapacity && info->FullChargedCapacity != BATTERY_UNKNOWN_CAPACITY;
+    if (absolute && design && full) {
+        battery_metric(sb, first, id, "battery-health", "full vs design",
+                       100.0 * info->FullChargedCapacity / info->DesignedCapacity, 1, "%");
+    }
+    if (absolute && design)
+        battery_metric(sb, first, id, "battery-design", "design capacity", info->DesignedCapacity / 1000.0, 2, " Wh");
+    if (absolute && full)
+        battery_metric(sb, first, id, "battery-full", "full capacity", info->FullChargedCapacity / 1000.0, 2, " Wh");
+    if (info->CycleCount && info->CycleCount != MAXDWORD)
+        battery_metric(sb, first, id, "battery-cycles", "charge cycles", info->CycleCount, 0, " cycles");
+    if (sample->temperature > 0 && sample->temperature != MAXDWORD)
+        battery_metric(sb, first, id, "battery-temp", "temperature", sample->temperature / 10.0 - 273.15, 1, " °C");
+    if (!sample->has_status) return;
+    if (status->Capacity != BATTERY_UNKNOWN_CAPACITY && full)
+        battery_metric(sb, first, id, "battery-charge", "charge", 100.0 * status->Capacity / info->FullChargedCapacity, 1, "%");
+    if (status->Voltage && status->Voltage != BATTERY_UNKNOWN_VOLTAGE)
+        battery_metric(sb, first, id, "battery-volt", "voltage", status->Voltage / 1000.0, 3, " V");
+    if (absolute && (ULONG)status->Rate != BATTERY_UNKNOWN_RATE)
+        battery_metric(sb, first, id, "battery-power", "charge rate", status->Rate / 1000.0, 2, " W");
+}
+
+static void emit_battery_sensors(StrBuf *sb, int *first, int live) {
+    // Class-driver queries can touch the embedded controller. Avoid repeating
+    // them on every fast poll and never hold handles across suspend or hotplug.
+    static BatterySample samples[8];
+    static unsigned count = 0;
+    static ULONGLONG next = 0;
+    ULONGLONG now = GetTickCount64();
+    if (!live || now >= next) {
+        count = scan_batteries(samples, ARRAYSIZE(samples));
+        next = now + 15000;
+    }
+    for (unsigned i = 0; i < count; i++) emit_battery(sb, first, &samples[i]);
+}
+
+static void emit_sensors(StrBuf *sb, int live, const CpuTopology *topology) {
     sb_str(sb, ",\"sensors\":[");
     int first = 1;
     double cpu_pct = 0.0;
@@ -1282,9 +1701,15 @@ static void emit_sensors(StrBuf *sb) {
         snprintf(val, sizeof(val), "%.1f%%", cpu_pct);
         emit_sensor_item(sb, &first, "cpu/load", "cpu-load", "CPU Load", val);
     }
+    if (!live) {
+        emit_topology(sb, &first, topology);
+        emit_displays(sb, &first);
+    }
+    emit_drive_health(sb, &first);
+    emit_battery_sensors(sb, &first, live);
     emit_amd_adl_sensors(sb, &first);
     emit_nvml_sensors(sb, &first);
-    emit_dxgi_and_pdh_sensors(sb, &first);
+    emit_dxgi_and_pdh_sensors(sb, &first, live);
     emit_hwinfo_shm_sensors(sb, &first);
     sb_str(sb, "]");
 }
@@ -1321,18 +1746,23 @@ static void emit_power(StrBuf *sb) {
     sb_str(sb, "]");
 }
 
-uint64_t bhwinfo_win_probe_json(uint8_t *buf, size_t len) {
-    StrBuf sb;
-    memset(&sb, 0, sizeof(sb));
+static uint64_t collect_json(uint8_t *buf, size_t len, int live) {
+    StrBuf sb = {0};
+    CpuTopology topology = {0};
     sb_raw(&sb, "{", 1);
-    emit_system(&sb);
-    emit_cpu(&sb);
+    if (live) {
+        sb_str(&sb, "\"uptime_secs\":");
+        sb_u64(&sb, GetTickCount64() / 1000);
+    } else {
+        emit_system(&sb);
+        emit_cpu(&sb, &topology);
+        emit_disks(&sb);
+        emit_pci(&sb);
+        emit_usb(&sb);
+    }
     emit_memory(&sb);
-    emit_disks(&sb);
     emit_network(&sb);
-    emit_pci(&sb);
-    emit_usb(&sb);
-    emit_sensors(&sb);
+    emit_sensors(&sb, live, &topology);
     emit_power(&sb);
     sb_raw(&sb, "}", 1);
 
@@ -1345,6 +1775,14 @@ uint64_t bhwinfo_win_probe_json(uint8_t *buf, size_t len) {
     }
     free(sb.data);
     return need;
+}
+
+uint64_t bhwinfo_win_probe_json(uint8_t *buf, size_t len) {
+    return collect_json(buf, len, 0);
+}
+
+uint64_t bhwinfo_win_live_json(uint8_t *buf, size_t len) {
+    return collect_json(buf, len, 1);
 }
 
 uint64_t bhwinfo_win_enable_vt(void) {
@@ -1389,6 +1827,18 @@ void bhwinfo_win_detach_console_if_standalone(void) {
 
 #include <stddef.h>
 #include <stdint.h>
+
+uint64_t bhwinfo_win_firmware(uint8_t *buf, size_t len) {
+    (void)buf;
+    (void)len;
+    return 0;
+}
+
+uint64_t bhwinfo_win_live_json(uint8_t *buf, size_t len) {
+    (void)buf;
+    (void)len;
+    return 0;
+}
 
 uint64_t bhwinfo_win_probe_json(uint8_t *buf, size_t len) {
     (void)buf;

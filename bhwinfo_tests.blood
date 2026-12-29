@@ -112,7 +112,7 @@ test "probe_all handles empty filesystem without failing" {
 }
 
 test "end-to-end mocked hardware probe and CLI output" {
-    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Clock.Test, bhwinfo.WinProbe } {
         std.sys.Env.Test.set_hostname("lab-node")
         write_mock("/etc/os-release", "PRETTY_NAME=\"Mock Linux 1.0\"\n")?
         write_mock("/proc/version", "Linux version 6.18.0-mock\n")?
@@ -177,7 +177,7 @@ test "format_bytes never returns empty string" (seed: u64, mut random: std.Tape)
 }
 
 test "custom root does not leak host hostname and normalizes fields" {
-    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Clock.Test, bhwinfo.WinProbe } {
         std.sys.Env.Test.set_hostname("real-host")
         write_mock("/mock/proc/sys/kernel/hostname", "guest-host\n")?
         write_mock("/mock/sys/class/block/ram0/size", "8192\n")?
@@ -216,7 +216,7 @@ test "custom root does not leak host hostname and normalizes fields" {
 }
 
 test "cli exit codes and NO_COLOR handling" {
-    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Clock.Test, bhwinfo.WinProbe } {
         std.sys.Env.Test.push_arg("--does-not-exist")
         assert run_cli() == 2
 

@@ -1,0 +1,4 @@
+ok: built bhwinfo.main -> /tmp/tmp.zKUDwO5del/probe-bench
+n=100 medians (ns) full=1897099 monitored=430705 mem=17743
+p95 (ns) full=5518782 monitored=2016441 mem=24085
+devices disk=19 network=3 sensors=17 cpu=5

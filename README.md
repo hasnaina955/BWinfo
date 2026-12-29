@@ -1,36 +1,102 @@
 # bhwinfo
 
-A fast, lightweight hardware and sensor information utility (an `hwinfo` alternative) written in [Blood](https://blood-lang.org/), with native **Linux** (`/proc` & `/sys`) and **Windows** (pure Win32 C — no PowerShell/WMI, no admin required) backends plus a native Blood `ui` / `ui.kit` desktop dashboard.
+Inspect a machine, watch a workload, and compare hardware across upgrades. bhwinfo is a native [Blood](https://blood-lang.org/) application for Linux and Windows. Its CLI, dashboard, Linux probes, parsers, and tests use Blood. A C bridge calls Windows APIs, hosts the optional Win32 sensor panel, and connects to optional GPU libraries.
 
-## Features
+![Native bhwinfo dashboard with data from a simulated workstation](docs/dashboard.png)
 
-- **Cross-platform probes**
-  - **Linux / WSL2:** OS, kernel, uptime, load average, DMI/BIOS, CPU topology/flags (`SSE4.2`, `AES-NI`, `AVX2`, `AVX-512`), RAM/swap/hugepages, block storage & mount points, network adapters & RX/TX counters, PCI devices (with built-in vendor & class lookup tables), USB devices, thermal zones/cooling devices/`hwmon`, and power supplies.
-  - **Windows:** System/OS/BIOS/board, CPU (`__cpuid` + `GetLogicalProcessorInformationEx`), RAM/pagefile, physical drives (`PhysicalDrive*` IOCTLs + mount mapping), network adapters, PCI & USB devices, AC/battery, and live sensors:
-    - CPU load (`GetSystemTimes`)
-    - AMD ADL (`atiadlxx.dll`, dynamic)
-    - Optional NVIDIA NVML (`nvml.dll`, dynamic)
-    - DXGI VRAM + PDH dedicated usage & ACPI thermal zones
-    - Optional **HWiNFO64** shared memory (`Global\HWiNFO_SENS_SM2`) for desktop CPU/motherboard/NVMe temperatures
-- **Fast CLI:** Full report, compact `--short` summary, pretty `--json` (all 9 sections), section filters, `NO_COLOR` / `--color` / `--no-color`, `--root PATH` offline/mocked probing, and proper exit codes (`0` success, `2` bad/missing flags).
-- **Native Desktop UI (`--ui` / default on Windows):** 4 tabs (`Overview`, `Sensors`, `Storage & Net`, `PCI & USB`), live 1.5s auto-refresh, Dark/Light theme toggle (`--light`), and offscreen PNG capture (`--tab N --screenshot out.png`).
-- **Testable by design:** All Linux probing uses Blood's `std.sys.Fs` and `std.sys.Env` services, so the test suite mocks entire `/proc` and `/sys` trees in memory with `std.sys.MemFs`.
+*The screenshot uses a simulated workstation. Actual sensor availability depends on your machine.*
 
-## CLI Usage
+[Watch Redline, the 28-second launch film](docs/redline/Redline.mp4) · [Explore the Bloodshot scene and benchmark data](docs/redline/README.md)
+
+## Try the Windows x64 preview
+
+The portable `bhwinfo.exe` launches the dashboard on Windows 10 or 11 x64. Run it from an ordinary user account. It uses the Windows Direct3D 12 and DirectWrite libraries. If the graphics host cannot open, bhwinfo tries a Win32 sensor panel. Choose the panel directly on older GPUs or remote desktops.
+
+```powershell
+.\bhwinfo.exe --panel
+.\bhwinfo.exe --tray
+.\bhwinfo.exe --overlay
+.\bhwinfo.exe --cli --json
+```
+
+The panel supports pausing, changing intervals, rescanning, resetting statistics, copying readings and switching to inventory. Minimizing the panel sends it to the notification area. Click the pulse icon to restore the panel or right-click to quit. The tooltip shows the latest readings. A threshold crossing requests a Windows notification, subject to desktop settings.
+
+See [hardware coverage and testing](docs/coverage.md) for supported readings, feature gaps, the optional local API and Windows comparison tools. This preview has been exercised with Wine on Linux. Device-specific validation on real Windows hardware is still needed.
+
+## Desktop
+
+Run `bhwinfo --ui` for the full dashboard or `bhwinfo --overlay` for the compact CPU, GPU, RAM, and temperature monitor. The compact view requests a floating window where supported by the desktop. Windows opens the dashboard by default. Use `--cli` to force terminal output.
+
+| View | What to do |
+| --- | --- |
+| Overview | Watch CPU and memory trends, switch to GPU activity when available, and inspect individual logical CPUs. |
+| Sensors | Filter readings, pin a row with +, and click column headings to sort current, minimum, maximum, and average readings. |
+| Storage & Net | Review drives, mounts, interfaces, link state, and transfer rates. |
+| PCI & USB | Inspect device IDs, vendors, slots, and drivers. |
+| System | Review CPU features, firmware, memory modules, graphics adapters, and displays. |
+| Alerts | Change temperature, CPU, and memory limits. Track current warnings, peak values, and threshold crossings. |
+
+Press **1–6** to change views, **Space** to pause or resume, **I** to cycle between 0.5, 1, 1.5, 3, and 5 seconds, **R** to rescan hardware, and **T** to toggle the theme. Statistics and pins belong to the current session. Use **Reset** to start a fresh measurement window.
 
 ```sh
-bhwinfo                          # Full report (Linux) or GUI (Windows)
-bhwinfo --cli --short            # Compact hwinfo-style summary
-bhwinfo --cpu --mem --no-color   # Specific sections without ANSI colors
-bhwinfo --json                   # Structured JSON report (always emits all 9 sections)
-bhwinfo --root /path/to/mock     # Probe /proc and /sys relative to a custom root
-
-# Desktop UI options
-bhwinfo --ui
 bhwinfo --ui --light --tab 1
-bhwinfo --tab 0 --screenshot overview-dark.png
-bhwinfo --light --tab 0 --screenshot overview-light.png
+bhwinfo --screenshot overview.png
+bhwinfo --tab 5 --screenshot alerts.png
+bhwinfo --overlay --screenshot monitor.png
 ```
+
+CLI tab numbers run from 0 to 5 in the order shown above. Screenshots use an offscreen surface. Linux screenshots of the overview, overlay, sensors, and alerts collect a short burst of samples for history and statistics.
+
+## CLI
+
+```sh
+bhwinfo --short
+bhwinfo --cpu --mem --no-color
+bhwinfo --root /path/to/linux-snapshot --sensors
+bhwinfo --json > baseline.json
+bhwinfo --diff baseline.json
+bhwinfo --html > hardware.html
+bhwinfo --xml > hardware.xml
+```
+
+`--json` and `--xml` include all nine sections. The standalone HTML report supports search. Inventory comparisons skip changing measurements such as load, usage, and transfer counters. Use `--root` with a directory containing a captured Linux filesystem tree, including `proc/`, `sys/`, and `etc/`.
+
+### Watch and export
+
+```sh
+bhwinfo --watch 500 --count 120 --csv > session.csv
+bhwinfo --watch 1000 --ndjson --alert-temp 85 --alert-memory 90 > timeline.ndjson
+bhwinfo --watch 1000 --sensors --above gpu-power=250 --below hwmon-fan@hwmon0/fan1=600
+bhwinfo --watch 1000 --mem --publish current.json
+```
+
+- `--watch` takes milliseconds, from 100 through 86400000. Stop with Ctrl+C or supply a positive `--count`. Setting only a count uses a one-second interval. Linux CPU usage and transfer rates start after two counter samples.
+- CSV logs one metric per row. NDJSON emits one record per sample with a timestamp, sample number, active alerts, and the full report.
+- `--publish` atomically replaces the specified file with a complete JSON snapshot on every sample. A local widget can reopen the file each time it needs fresh readings. On Linux you can use a path under `/dev/shm` for a memory-backed file.
+- `--alert-temp` and `--alert-memory` trigger at or above the configured limit. `--above` and `--below` are strict comparisons against the leading number in a sensor value. Use the `kind` and optional `name` from `--json`, in the units reported by that device. Rules can be repeated.
+- Alert transitions go to stderr. The process returns 0 on success, 1 for an output failure, 2 for invalid options or an unavailable UI host, and 3 at the end of a successful capture that crossed an alert threshold.
+
+### Replay a recording
+
+Capture a workload and review it later, including on a different machine.
+
+```sh
+bhwinfo --watch 500 --count 120 --ndjson > session.ndjson
+bhwinfo --replay session.ndjson
+bhwinfo --replay session.ndjson --tab 5 --screenshot peaks.png
+```
+
+Replay advances one sample per selected interval. Use **Space** to pause, **N** to advance one sample, and **R** to rewind and reset statistics. Playback stops on the last sample. Press Play to start again. Replay recalculates dashboard alerts with the current UI limits. The original CLI alerts remain in the NDJSON. A replay screenshot summarizes the entire recording at its last sample.
+
+The recording is held in memory as text, with one report decoded at a time. Limit long captures with `--count`. Reports and recordings may include hostnames, interface addresses and device identifiers. Review them before sharing.
+
+## Hardware coverage
+
+**Linux** uses procfs and sysfs. It reads CPU topology and frequencies, memory and swap, BIOS and motherboard details, PCI and USB devices, block storage, network counters, pressure stalls, thermal zones, fans, hwmon voltage and power, GPU activity and VRAM, and battery health. It uses SMBIOS or EDAC for memory modules, EDAC for memory errors, and DRM and EDID for displays. A reported supported display mode can differ from the active mode.
+
+**Windows** uses Win32, CPUID, DXGI, and performance counters. It can read processor activity, disk and network throughput, memory, display modes, SMBIOS DIMMs, PCI and USB devices, storage, power, and ACPI thermal zones. Compatible NVMe drives expose SMART health, spare capacity, warning flags, temperatures and lifetime counters. Drive queries are cached for 30 seconds and detailed battery readings for 15 seconds between rescans. The probe also reports CPU cache topology, hybrid core classes, battery wear and per-adapter VRAM when available. AMD ADL, NVIDIA NVML, and HWiNFO64 shared memory provide additional readings when available.
+
+Readings depend on drivers, permissions, and virtualization. A VM or WSL guest may see only a subset of host devices. Periodic refreshes reuse static hardware inventory. Rescan after connecting a new device.
 
 ## Building & Testing
 
@@ -71,28 +137,31 @@ cd /tmp/bhwinfo-ws
 blood check bhwinfo
 blood test bhwinfo
 blood lint bhwinfo
-blood build bhwinfo.main -o ./bhwinfo
+mkdir -p bin
+blood build bhwinfo.main -o ./bin/bhwinfo
 ```
 
 On Blood `v0.0.23`, only `pkg/abi` and `pkg/ui` (plus `pkg/ui/{authority,doc,handoff,render_plan,tokens}`) are required in `workspace.blood`.
 
-> **Note:** On headless Linux without Wayland/XCB/xkbcommon headers and `wgpu-native`, all CLI modes build and run normally (`~4 ms`), while `--ui` exits with code `2` and reports that the native window host is unavailable.
+For Linux desktop and offscreen builds, install Clang 19 or newer, [wgpu-native v29](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1), Vulkan, and development headers for Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig. Use a Vulkan software driver such as Mesa lavapipe on a headless machine. The CLI also builds with the headless stubs.
 
-### Windows (`x86_64-pc-windows-msvc`)
+### Windows x64 cross-build on Linux or WSL
 
-Cross-compile Blood IR in WSL2, compile C sources, and link with MSVC:
+Prepare the same Blood v0.0.26 workspace as above. On Debian 13 install Clang 19, LLD 19, MinGW-w64 x64 development headers, the x64 POSIX GCC runtime and GNU windres. Run these commands from the workspace root with `blood` on PATH.
 
-1. `blood build --release --emit ir --target x86_64-pc-windows-msvc` (in WSL2)
-2. Compile the generated `.ll` shards plus `pkg/ui/linux/wayland_stubs.c` and `pkg/ui/win/*.c` to COFF `.obj` with Clang
-3. Compile `win_probe.c` with MSVC `cl.exe`
-4. Link with VS 2022 `link.exe` against:
-   `kernel32 advapi32 iphlpapi setupapi psapi pdh d3d12 dxgi dwrite dcomp dwmapi imm32 ole32 oleaut32 dxguid user32 gdi32 synchronization bcrypt ws2_32 legacy_stdio_definitions msvcrt ucrt vcruntime`
+```sh
+sudo apt-get install clang-19 lld-19 mingw-w64-x86-64-dev gcc-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
+blood check bhwinfo
+blood test bhwinfo
+blood lint bhwinfo
+./bhwinfo/tools/build-windows.sh ./bin/bhwinfo.exe
+```
 
-## Notes
+The script emits Windows MSVC-targeted LLVM IR, compiles the Blood UI host, application bridge and resources, and links a PE32+ console application with a desktop entry path. Windows charging, storage and GPU capabilities depend on driver support. Override `LLVM_BIN`, `MINGW_SYSROOT` and `MINGW_GCC_LIB` for locally extracted toolchains. The output is unsigned. Use `tools/smoke-windows.ps1` with PowerShell 7 to check the CLI on a Windows machine.
 
-- **CPU die temperature on Windows desktops:** Windows does not expose Ryzen/Intel die temperatures without a kernel driver. Start **HWiNFO64** with *Shared Memory Support* enabled and `bhwinfo` picks up the readings automatically.
-- **JSON schema:** `--json` intentionally always emits all 9 sections even when section filter flags are passed.
-- **Pre-alpha warning:** Blood itself is early pre-alpha (`0.x`); breaking changes are expected before `1.0`.
+### Measuring Linux polling cost
+
+With Blood and Clang on your PATH, run `./tools/benchmark.sh` from the source directory. The script builds an isolated Blood benchmark using the same probe sources and optimization level 2. After a warm-up it reports 100-sample median and 95th-percentile times in nanoseconds for a full hardware scan, a monitored refresh, and memory-only discovery. Measurements exclude process startup, output formatting, rendering, and the wait between UI samples. Device count, kernel drivers and host load affect the results.
 
 ## License
 

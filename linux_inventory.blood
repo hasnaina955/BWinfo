@@ -1,0 +1,214 @@
+namespace bhwinfo
+
+/// Integer fields in EDID and SMBIOS are little-endian, except the EDID vendor ID.
+priv fn inventory_word(data: Vec<u8>, offset: u64) -> u64 {
+    data[offset].to_u64() + 256 * data[offset + 1].to_u64()
+}
+
+priv fn inventory_string(data: Vec<u8>, start: u64, end: u64) -> str {
+    let result = std.text.Builder.from_str("")
+    for i in start..end {
+        let ch = data[i]
+        if ch < 32 { break }
+        if ch < 127 { result.push_byte(ch) }
+    }
+    result.finish().trim()
+}
+
+priv fn edid_vendor(data: Vec<u8>) -> str {
+    let id = data[8].to_u64() * 256 + data[9].to_u64()
+    let vendor = std.text.Builder.from_str("")
+    for divisor in [1024u64, 32u64, 1u64] {
+        let ch = (id / divisor) % 32
+        if ch == 0 || ch > 26 { return "" }
+        vendor.push_byte((ch + 64).to_u8())
+    }
+    vendor.finish()
+}
+
+/// Only decode the EDID base block after verifying its magic and checksum.
+priv fn display_identity(data: Vec<u8>) -> (str, str, str) {
+    if data.len() < 128 || data[0] != 0 || data[7] != 0 { return ("", "", "") }
+    for i in 1u64..7u64 {
+        if data[i] != 255 { return ("", "", "") }
+    }
+    let sum: u64 = 0
+    for i in 0u64..128u64 { sum += data[i].to_u64() }
+    if sum % 256 != 0 { return ("", "", "") }
+    let model = ""
+    let timing = ""
+    for i in 0u64..4u64 {
+        let offset = 54 + i * 18
+        if inventory_word(data, offset) == 0 {
+            if data[offset + 3] == 252 {
+                model = inventory_string(data, offset + 5, offset + 18)
+            }
+        } else if i == 0 {
+            let width = data[offset + 2].to_u64() + (data[offset + 4].to_u64() / 16) * 256
+            let height = data[offset + 5].to_u64() + (data[offset + 7].to_u64() / 16) * 256
+            if width > 0 && height > 0 { timing = "${width}x${height}" }
+        }
+    }
+    let vendor = edid_vendor(data)
+    if model.is_empty() { model = "model ${inventory_word(data, 10)}" }
+    let dimensions = if data[21] != 0 && data[22] != 0 { "${data[21]} × ${data[22]} cm" } else { "" }
+    ("$vendor $model".trim(), timing, dimensions)
+}
+
+priv fn append_display(mut out: Vec<SensorInfo>, dir: str, name: str) needs { std.sys.Fs } {
+    if read_trimmed("$dir/status") != "connected" { return }
+    let bytes = (try std.sys.Fs.read("$dir/edid")).ok() ?? []
+    let (model, timing, size) = display_identity(bytes)
+    let details: Vec<str> = []
+    if !model.is_empty() { details.push(model) }
+    // DRM modes describe supported timings. The active mode can differ.
+    let mode = if !timing.is_empty() {
+        timing
+    } else {
+        read_trimmed("$dir/modes").lines().get_cloned(0) ?? ""
+    }
+    if !mode.is_empty() { details.push("$mode supported") }
+    if !size.is_empty() { details.push(size) }
+    if details.is_empty() { details.push("Connected") }
+    sensor_reading(mut out, SensorInfo { name: name.clone(), kind: "display-info", label: name.clone(), value: std.text.join(details, " • ") })
+}
+
+priv fn append_graphics_identity(mut out: Vec<SensorInfo>, dir: str, card: str) needs { std.sys.Fs } {
+    let event = read_trimmed("$dir/uevent")
+    let details: Vec<str> = []
+    let product = read_trimmed("$dir/product_name")
+    if !product.is_empty() { details.push(product) }
+    let pci = parse_eq_value(event, "PCI_ID")
+    if !pci.is_empty() { details.push(pci) }
+    let driver = parse_eq_value(event, "DRIVER")
+    if !driver.is_empty() { details.push(driver) }
+    let speed = read_trimmed("$dir/current_link_speed")
+    let width = parse_leading_u64(read_trimmed("$dir/current_link_width"))
+    if !speed.is_empty() && width > 0 { details.push("$speed ×$width") }
+    let vram = parse_leading_u64(read_trimmed("$dir/mem_info_vram_total"))
+    if vram > 0 { details.push("${format_bytes(vram)} VRAM") }
+    sensor_reading(mut out, SensorInfo { name: card.clone(), kind: "graphics-info", label: "$card graphics", value: std.text.join(details, " • ") })
+}
+
+priv fn append_displays(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
+    let base = join_root(root, "/sys/class/drm")
+    for name in list_sorted_names(base) {
+        if !name.starts_with("card") { continue }
+        if is_all_digits(name, 4) {
+            append_graphics_identity(mut out, "$base/$name/device", name)
+        } else if name.contains("-") {
+            append_display(mut out, "$base/$name", name)
+        }
+    }
+}
+
+/// SMBIOS string indices are one-based. A double NUL terminates the string table.
+priv fn dmi_string(data: Vec<u8>, index: u8) -> str {
+    if index == 0 { return "" }
+    let current: u64 = 1
+    let start = data[1].to_u64()
+    for end in start..data.len() {
+        if data[end] != 0 { continue }
+        if start == end { break }
+        if current == index.to_u64() { return inventory_string(data, start, end) }
+        start = end + 1
+        current += 1
+    }
+    ""
+}
+
+priv fn dmi_memory_type(code: u8) -> str {
+    match code {
+        18 => "DDR",
+        19 => "DDR2",
+        24 => "DDR3",
+        26 => "DDR4",
+        27 => "LPDDR",
+        28 => "LPDDR2",
+        29 => "LPDDR3",
+        30 => "LPDDR4",
+        32 => "HBM",
+        33 => "HBM2",
+        34 => "DDR5",
+        35 => "LPDDR5",
+        36 => "HBM3",
+        _ => "",
+    }
+}
+
+priv fn append_dmi_memory(mut out: Vec<SensorInfo>, data: Vec<u8>, id: str) {
+    if data.len() < 21 || data[0] != 17 { return }
+    let len = data[1].to_u64()
+    if len < 21 || len > data.len() { return }
+    let size = inventory_word(data, 12)
+    if size == 0 { return }
+    let details: Vec<str> = []
+    if size == 32767 && len >= 32 {
+        let mib = inventory_word(data, 28) + (inventory_word(data, 30) % 32768) * 65536
+        if mib > 0 { details.push(format_kib(mib * 1024)) }
+    } else if size != 65535 && size != 32767 {
+        let kib = if size >= 32768 { size - 32768 } else { size * 1024 }
+        details.push(format_kib(kib))
+    }
+    let kind = dmi_memory_type(data[18])
+    if !kind.is_empty() { details.push(kind) }
+    let speed = if len >= 34 { inventory_word(data, 32) } else { 0u64 }
+    if speed == 0 && len >= 23 { speed = inventory_word(data, 21) }
+    if speed > 0 && speed != 65535 { details.push("$speed MT/s") }
+    if len >= 27 {
+        let vendor = dmi_string(data, data[23])
+        let part = dmi_string(data, data[26])
+        if !vendor.is_empty() { details.push(vendor) }
+        if !part.is_empty() { details.push(part) }
+    }
+    let slot = dmi_string(data, data[16])
+    let label = if slot.is_empty() { "DIMM $id" } else { slot }
+    sensor_reading(mut out, SensorInfo { name: "dmi/$id", kind: "dimm-info", label: label, value: std.text.join(details, " • ") })
+}
+
+priv fn append_edac_memory(mut out: Vec<SensorInfo>, base: str, controller: str) needs { std.sys.Fs } {
+    for name in list_sorted_names("$base/$controller") {
+        if !name.starts_with("dimm") && !name.starts_with("rank") { continue }
+        let dir = "$base/$controller/$name"
+        let size = parse_leading_u64(read_trimmed("$dir/size"))
+        if size == 0 || size > std.u64.MAX / 1024 { continue }
+        let label = read_trimmed("$dir/dimm_label")
+        if label.is_empty() { label = "$controller $name" }
+        let details: Vec<str> = [format_kib(size * 1024)]
+        for key in ["dimm_mem_type", "dimm_dev_type", "dimm_edac_mode"] {
+            let field = read_trimmed("$dir/$key")
+            if !field.is_empty() { details.push(field) }
+        }
+        sensor_reading(mut out, SensorInfo { name: "$controller/$name", kind: "dimm-info", label: label, value: std.text.join(details, " • ") })
+    }
+}
+
+priv fn append_dimms(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
+    let base = join_root(root, "/sys/firmware/dmi/entries")
+    let before = out.len()
+    for entry in list_sorted_names(base) {
+        if !entry.starts_with("17-") { continue }
+        if (try std.sys.Fs.read("$base/$entry/raw")).ok() is .Some(data) {
+            append_dmi_memory(mut out, data, entry)
+        }
+    }
+    if before != out.len() { return }
+    let edac = join_root(root, "/sys/devices/system/edac/mc")
+    for name in list_sorted_names(edac) {
+        if name.starts_with("mc") && is_all_digits(name, 2) { append_edac_memory(mut out, edac, name) }
+    }
+}
+
+priv fn append_memory_errors(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
+    let base = join_root(root, "/sys/devices/system/edac/mc")
+    for name in list_sorted_names(base) {
+        if !name.starts_with("mc") || !is_all_digits(name, 2) { continue }
+        for key in ["ce_count", "ue_count"] {
+            let label = if key == "ce_count" { "corrected" } else { "uncorrected" }
+            let raw = read_trimmed("$base/$name/$key")
+            if (try std.num.parse_u64(raw)).ok() is .Some(count) {
+                sensor_reading(mut out, SensorInfo { name: "$name/$key", kind: "memory-errors", label: "$name $label", value: "$count errors" })
+            }
+        }
+    }
+}

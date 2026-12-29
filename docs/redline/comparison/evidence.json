@@ -1,0 +1,28 @@
+{
+  "source": "https://www.hwinfo.com/files/hwi_870.zip",
+  "release": "https://www.hwinfo.com/version-history/",
+  "released": "2026-12-22",
+  "archive_bytes": 22360914,
+  "archive_sha256": "611c7afa75b0f3abdc8886705a35b987930af279834ddfdd1138996f292a5023",
+  "archive_members": {
+    "HWiNFO32.exe": 3513832,
+    "HWiNFO64.exe": 12694504,
+    "HWiNFO_ARM64.exe": 6418416
+  },
+  "hwinfo": {
+    "name": "HWiNFO64.exe",
+    "machine": "AMD64",
+    "bytes": 12694504,
+    "MiB": 12.1064,
+    "sha256": "8ec6b6363144996c0c8a2a0bd20214bea3767668af288a9e46e767fc776f0d8d",
+    "file_version": "8.70-6150"
+  },
+  "bhwinfo": {
+    "name": "bhwinfo.exe",
+    "machine": "AMD64",
+    "bytes": 2641408,
+    "MiB": 2.519,
+    "sha256": "efb3cb97ca5e44c7c883afe2457637d912f8269f93d16d79e2acf5660c472edb"
+  },
+  "bhwinfo_percent_fewer_exe_bytes": 79.19
+}

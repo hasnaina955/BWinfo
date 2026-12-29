@@ -1,0 +1,72 @@
+namespace bhwinfo
+
+// Device labels and descriptions are external input. Keep spreadsheet formulas
+// inert, while allowing genuine negative numeric values such as temperatures.
+priv fn csv_field(value: str) -> str {
+    let text = value.trim_start()
+    let protect = text.starts_with("=") || text.starts_with("@") ||
+        ((text.starts_with("-") || text.starts_with("+")) && (try std.num.parse_f64(text)).is_err())
+    let prefix = if protect { "'" } else { "" }
+    let escaped = value.replace("\"", "\"\"")
+    "\"$prefix$escaped\""
+}
+
+priv fn csv_metric(mut out: std.text.Builder, prefix: str, metric: SensorInfo, alert: bool) {
+    let reading = metric.value
+    if reading.is_empty() { return }
+    let end = std.text.skip_bytes(reading, 0) { b => (b >= 48 && b <= 57) || b == 46 || b == 45 || b == 43 }
+    let number = reading[0..end]
+    let numeric = !number.is_empty() && (try std.num.parse_f64(number)).is_ok()
+    let value = if numeric { number.clone() } else { reading.clone() }
+    let unit = if numeric { reading[end..reading.len()].trim() } else { "" }
+    out.push_str(prefix)
+    out.push_str(csv_field(metric.name))
+    out.push_str(",")
+    out.push_str(csv_field(metric.kind))
+    out.push_str(",")
+    out.push_str(csv_field(metric.label))
+    out.push_str(",")
+    out.push_str(csv_field(value))
+    out.push_str(",")
+    out.push_str(csv_field(unit))
+    out.push_str(if alert { ",1\r\n" } else { ",0\r\n" })
+}
+
+priv fn render_csv(report: HwReport, cfg: CliConfig, sample: u64, timestamp: str) -> str {
+    let out = std.text.Builder.from_str("")
+    if sample == 1 { out.push_str("timestamp,sample,source,kind,label,value,unit,alert\r\n") }
+    let prefix = "$timestamp,$sample,"
+    let opts = cfg.opts
+    if opts.show_cpu && !report.cpu.mhz.is_empty() {
+        csv_metric(mut out, prefix, SensorInfo { name: "cpu", kind: "cpu-clock", label: "Frequency", value: "${report.cpu.mhz} MHz" }, false)
+    }
+    if opts.show_mem && report.memory.total_kb > 0 {
+        let ram = format_pct(report.memory.used_kb, report.memory.total_kb)
+        csv_metric(mut out, prefix, SensorInfo { name: "memory", kind: "memory-usage", label: "RAM used", value: ram }, ram_warning(report.memory, cfg.memory_limit))
+        csv_metric(mut out, prefix, SensorInfo { name: "memory", kind: "memory-free", label: "RAM available", value: "${report.memory.available_kb} KiB" }, false)
+        if report.memory.swap_total_kb > 0 {
+            let swap = format_pct(report.memory.swap_used_kb, report.memory.swap_total_kb)
+            csv_metric(mut out, prefix, SensorInfo { name: "memory", kind: "swap-usage", label: "Swap used", value: swap }, false)
+        }
+    }
+    if opts.show_net {
+        for link in report.network {
+            csv_metric(mut out, prefix, SensorInfo { name: link.name.clone(), kind: "net-rx-total", label: "Received", value: "${link.rx_bytes} B" }, false)
+            csv_metric(mut out, prefix, SensorInfo { name: link.name.clone(), kind: "net-tx-total", label: "Sent", value: "${link.tx_bytes} B" }, false)
+        }
+    }
+    for s in report.sensors {
+        if s.kind.ends_with("-info") { continue }
+        if opts.show_sensors || (opts.show_cpu && s.kind.starts_with("cpu-")) ||
+            (opts.show_net && s.kind.starts_with("net-")) || (opts.show_disk && s.kind.starts_with("disk-")) ||
+            (opts.show_power && s.kind.starts_with("battery-")) {
+            csv_metric(mut out, prefix, s, !sensor_warning(s, cfg).is_empty())
+        }
+    }
+    if opts.show_power {
+        for p in report.power {
+            csv_metric(mut out, prefix, SensorInfo { name: p.name.clone(), kind: "battery-capacity", label: p.status.clone(), value: p.capacity_pct.clone() }, false)
+        }
+    }
+    out.finish()
+}

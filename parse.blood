@@ -60,8 +60,7 @@ pub fn parse_leading_u64(s: str) -> u64 {
     if end == 0 {
         return 0
     }
-    let num_part = str_slice(t, 0, end)
-    (try std.num.parse_u64(num_part)).ok() ?? 0
+    (try std.num.parse_u64(t[0..end])).ok() ?? 0
 }
 
 /// Parse `/proc/cpuinfo` text into a structured `CpuInfo`.
@@ -194,18 +193,41 @@ pub fn parse_cpuinfo(text: str) -> CpuInfo {
 
 /// Parse `/proc/meminfo` text into a structured `MemInfo`.
 pub fn parse_meminfo(text: str) -> MemInfo {
-    let total_kb = parse_leading_u64(parse_colon_value(text, "MemTotal"))
-    let free_kb = parse_leading_u64(parse_colon_value(text, "MemFree"))
-    let avail_raw = parse_leading_u64(parse_colon_value(text, "MemAvailable"))
-    let buffers_kb = parse_leading_u64(parse_colon_value(text, "Buffers"))
-    let cached_kb = parse_leading_u64(parse_colon_value(text, "Cached"))
-    let available_kb = if avail_raw > 0 { avail_raw } else { free_kb + buffers_kb + cached_kb }
+    let total_kb: u64 = 0
+    let free_kb: u64 = 0
+    let available_kb: u64 = 0
+    let has_available = false
+    let buffers_kb: u64 = 0
+    let cached_kb: u64 = 0
+    let swap_total_kb: u64 = 0
+    let swap_free_kb: u64 = 0
+    let huge_pages_total: u64 = 0
+    let huge_page_size_kb: u64 = 0
+    for line in text.lines() {
+        let .Some(field) = (try line.split_once(":")).ok() else { continue }
+        match field.before.trim() {
+            "MemTotal" => { total_kb = parse_leading_u64(field.after) }
+            "MemFree" => { free_kb = parse_leading_u64(field.after) }
+            "MemAvailable" => {
+                available_kb = parse_leading_u64(field.after)
+                has_available = true
+            }
+            "Buffers" => { buffers_kb = parse_leading_u64(field.after) }
+            "Cached" => { cached_kb = parse_leading_u64(field.after) }
+            "SwapTotal" => { swap_total_kb = parse_leading_u64(field.after) }
+            "SwapFree" => { swap_free_kb = parse_leading_u64(field.after) }
+            "HugePages_Total" => { huge_pages_total = parse_leading_u64(field.after) }
+            "Hugepagesize" => { huge_page_size_kb = parse_leading_u64(field.after) }
+            _ => {}
+        }
+    }
+    if !has_available {
+        available_kb = std.num.min(total_kb, free_kb)
+        available_kb += std.num.min(total_kb - available_kb, buffers_kb)
+        available_kb += std.num.min(total_kb - available_kb, cached_kb)
+    }
     let used_kb = if total_kb >= available_kb { total_kb - available_kb } else { 0 }
-    let swap_total_kb = parse_leading_u64(parse_colon_value(text, "SwapTotal"))
-    let swap_free_kb = parse_leading_u64(parse_colon_value(text, "SwapFree"))
     let swap_used_kb = if swap_total_kb >= swap_free_kb { swap_total_kb - swap_free_kb } else { 0 }
-    let huge_pages_total = parse_leading_u64(parse_colon_value(text, "HugePages_Total"))
-    let huge_page_size_kb = parse_leading_u64(parse_colon_value(text, "Hugepagesize"))
     MemInfo {
         total_kb,
         free_kb,
@@ -256,21 +278,39 @@ pub fn parse_os_release(text: str) -> str {
     }
 }
 
-/// Parse mount points belonging to `/dev/<dev_name>` (or its partitions) from `/proc/mounts`.
-pub fn parse_mounts_for_dev(mounts_text: str, dev_name: str) -> Vec<str> {
+struct DeviceMount {
+    source: str,
+    target: str,
+}
+
+/// Parse the two useful fields once per mount, skipping pseudo-filesystems.
+priv fn device_mounts(text: str, filter: str) -> Vec<DeviceMount> {
+    let mounts: Vec<DeviceMount> = []
+    let prefix = "/dev/$filter"
+    for line in text.lines() {
+        if !line.starts_with(prefix) { continue }
+        let parts = line.split_whitespace()
+        if parts.len() < 2 { continue }
+        let target = parts[1].replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\")
+        mounts.push(DeviceMount { source: parts[0].clone(), target })
+    }
+    mounts
+}
+
+priv fn mounts_for_device(mounts: Vec<DeviceMount>, dev_name: str) -> Vec<str> {
     let out: Vec<str> = []
     let prefix = "/dev/$dev_name"
-    for line in mounts_text.lines() {
-        let parts = line.split_whitespace()
-        let src = parts.get_cloned(0) ?? ""
-        let target = parts.get_cloned(1) ?? ""
-        if src == prefix || is_partition_of(src, dev_name, prefix) {
-            if !target.is_empty() {
-                out.push(target)
-            }
+    for item in mounts {
+        if item.source == prefix || is_partition_of(item.source, dev_name, prefix) {
+            out.push(item.target.clone())
         }
     }
     out
+}
+
+/// Parse mount points belonging to `/dev/<dev_name>` (or its partitions) from `/proc/mounts`.
+pub fn parse_mounts_for_dev(mounts_text: str, dev_name: str) -> Vec<str> {
+    mounts_for_device(device_mounts(mounts_text, dev_name), dev_name)
 }
 
 priv fn ends_with_digit(s: str) -> bool {
@@ -329,10 +369,12 @@ pub fn parse_net_dev(text: str) -> Map<str, NetCounters> {
                     continue
                 }
                 let cols = p.after.split_whitespace()
-                let rx_bytes = parse_leading_u64(cols.get_cloned(0) ?? "0")
-                let rx_packets = parse_leading_u64(cols.get_cloned(1) ?? "0")
-                let tx_bytes = parse_leading_u64(cols.get_cloned(8) ?? "0")
-                let tx_packets = parse_leading_u64(cols.get_cloned(9) ?? "0")
+                // A missing or torn sample must not become a zero baseline for the next interval.
+                if cols.len() < 10 { continue }
+                let .Some(rx_bytes) = (try std.num.parse_u64(cols[0])).ok() else { continue }
+                let .Some(rx_packets) = (try std.num.parse_u64(cols[1])).ok() else { continue }
+                let .Some(tx_bytes) = (try std.num.parse_u64(cols[8])).ok() else { continue }
+                let .Some(tx_packets) = (try std.num.parse_u64(cols[9])).ok() else { continue }
                 m.insert(name, NetCounters { rx_bytes, rx_packets, tx_bytes, tx_packets })
             }
         }

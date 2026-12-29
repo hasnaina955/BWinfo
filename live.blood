@@ -1,0 +1,149 @@
+namespace bhwinfo
+
+@derive(Copy)
+struct CpuTicks {
+    busy: u64,
+    idle: u64,
+}
+
+@derive(Copy)
+struct DiskTicks {
+    read_sectors: u64,
+    write_sectors: u64,
+    active_ms: u64,
+}
+
+/// Last monotonic sample. Keep one per monitored machine, outside the JSON report.
+pub struct LiveSample {
+    time_ns: u64,
+    processors: Map<str, CpuTicks>,
+    disks: Map<str, DiskTicks>,
+    network: Map<str, NetCounters>,
+}
+
+priv fn cpu_ticks(text: str) -> Map<str, CpuTicks> {
+    let result: Map<str, CpuTicks> = Map.new()
+    for line in text.lines() {
+        if !line.starts_with("cpu") { continue }
+        let fields = line.split_whitespace()
+        if fields.len() < 5 { continue }
+        if fields[0] != "cpu" && !is_all_digits(fields[0], 3) { continue }
+        let idle: u64 = 0
+        let busy: u64 = 0
+        // guest and guest_nice are already part of user and nice.
+        let valid = for i in 1u64..std.num.min(fields.len(), 9u64) {
+            let .Some(ticks) = (try std.num.parse_u64(fields[i])).ok() else {
+                break false
+            }
+            if ticks > std.u64.MAX / 8 {
+                break false
+            }
+            if i == 4 || i == 5 {
+                idle += ticks
+            } else {
+                busy += ticks
+            }
+        } else { true }
+        if valid { result.insert(fields[0].clone(), CpuTicks { busy, idle }) }
+    }
+    result
+}
+
+priv fn disk_ticks(text: str) -> Map<str, DiskTicks> {
+    let result: Map<str, DiskTicks> = Map.new()
+    for line in text.lines() {
+        let fields = line.split_whitespace()
+        if fields.len() < 13 { continue }
+        let .Some(read_sectors) = (try std.num.parse_u64(fields[5])).ok() else { continue }
+        let .Some(write_sectors) = (try std.num.parse_u64(fields[9])).ok() else { continue }
+        let .Some(active_ms) = (try std.num.parse_u64(fields[12])).ok() else { continue }
+        result.insert(fields[2].clone(), DiskTicks { read_sectors, write_sectors, active_ms })
+    }
+    result
+}
+
+pub fn live_sample(root: str, now_ns: u64) -> LiveSample needs { std.sys.Fs } {
+    LiveSample {
+        time_ns: now_ns,
+        processors: cpu_ticks(read_trimmed(join_root(root, "/proc/stat"))),
+        disks: disk_ticks(read_trimmed(join_root(root, "/proc/diskstats"))),
+        network: parse_net_dev(read_trimmed(join_root(root, "/proc/net/dev"))),
+    }
+}
+
+/// Refresh changing values only. A full scan rediscovers CPU topology, PCI, USB and storage.
+priv fn refresh_dynamic(mut report: HwReport, root: str, counters: Map<str, NetCounters>) needs { std.sys.Fs } {
+    let (one, five, fifteen) = parse_loadavg(read_trimmed(join_root(root, "/proc/loadavg")))
+    report.system.load_1 = one
+    report.system.load_5 = five
+    report.system.load_15 = fifteen
+    report.system.uptime_secs = parse_uptime_secs(read_trimmed(join_root(root, "/proc/uptime")))
+    report.memory = probe_memory(root)
+    let sensors = active_sensors(root)
+    for item in report.sensors {
+        if item.kind.ends_with("-info") { sensors.push(item.clone()) }
+    }
+    report.sensors = sensors
+    report.power = probe_power(root)
+    report.network = network_with_counters(root, counters)
+}
+
+priv fn tenths_text(value: f64) -> str {
+    // An offline counter dump can contain arbitrary values and intervals.
+    if value > 1.0e18 { return ">1000000000000000000" }
+    let tenths = (value * 10.0 + 0.5).to_u64()
+    "${tenths / 10}.${tenths % 10}"
+}
+
+priv fn append_cpu_load(mut out: Vec<SensorInfo>, prev: LiveSample, next: LiveSample) {
+    for id in next.processors.keys_view() {
+        let .Some(before) = prev.processors.get_view(id) else { continue }
+        let .Some(after) = next.processors.get_view(id) else { continue }
+        if after.busy < before.busy || after.idle < before.idle { continue }
+        let busy = after.busy - before.busy
+        let total = busy + (after.idle - before.idle)
+        if total == 0 { continue }
+        let value = "${tenths_text(100.0 * busy.to_f64() / total.to_f64())}%"
+        let kind = if id == "cpu" { "cpu-load" } else { "cpu-core-load" }
+        let label = if id == "cpu" { "Total CPU" } else { "Logical CPU ${id[3..id.len()]}" }
+        out.push(SensorInfo { name: id.clone(), label, kind, value })
+    }
+}
+
+priv fn append_rates(mut report: HwReport, prev: LiveSample, next: LiveSample) {
+    let seconds = (next.time_ns - prev.time_ns).to_f64() / 1_000_000_000.0
+    // Linux reports sectors in 512-byte units regardless of the physical block size.
+    let sectors_per_mib = 2048.0
+    for disk in report.disks {
+        let .Some(before) = prev.disks.get_view(disk.name) else { continue }
+        let .Some(after) = next.disks.get_view(disk.name) else { continue }
+        if after.read_sectors < before.read_sectors || after.write_sectors < before.write_sectors || after.active_ms < before.active_ms { continue }
+        if disk.kind == "RAM" && after.read_sectors == 0 && after.write_sectors == 0 { continue }
+        let read = (after.read_sectors - before.read_sectors).to_f64() / sectors_per_mib / seconds
+        let write = (after.write_sectors - before.write_sectors).to_f64() / sectors_per_mib / seconds
+        let active = std.num.min(100.0, (after.active_ms - before.active_ms).to_f64() / 10.0 / seconds)
+        report.sensors.push(SensorInfo { name: disk.name.clone(), kind: "disk-read", label: "${disk.name} read", value: "${tenths_text(read)} MiB/s" })
+        report.sensors.push(SensorInfo { name: disk.name.clone(), kind: "disk-write", label: "${disk.name} write", value: "${tenths_text(write)} MiB/s" })
+        report.sensors.push(SensorInfo { name: disk.name.clone(), kind: "disk-usage", label: "${disk.name} active", value: "${tenths_text(active)}%" })
+    }
+    for iface in report.network {
+        let .Some(before) = prev.network.get_view(iface.name) else { continue }
+        let .Some(after) = next.network.get_view(iface.name) else { continue }
+        if after.rx_bytes < before.rx_bytes || after.tx_bytes < before.tx_bytes { continue }
+        let rx = (after.rx_bytes - before.rx_bytes).to_f64() / 1048576.0 / seconds
+        let tx = (after.tx_bytes - before.tx_bytes).to_f64() / 1048576.0 / seconds
+        report.sensors.push(SensorInfo { name: iface.name.clone(), kind: "net-rx", label: "${iface.name} receive", value: "${tenths_text(rx)} MiB/s" })
+        report.sensors.push(SensorInfo { name: iface.name.clone(), kind: "net-tx", label: "${iface.name} transmit", value: "${tenths_text(tx)} MiB/s" })
+    }
+}
+
+/// Add interval readings only when both snapshots contain valid, increasing counters.
+pub fn refresh_monitored(mut report: HwReport, root: str, mut previous: LiveSample, now_ns: u64) needs { std.sys.Fs } {
+    let current = live_sample(root, now_ns)
+    refresh_dynamic(mut report, root, current.network)
+    if now_ns > previous.time_ns {
+        append_cpu_load(mut report.sensors, previous, current)
+        append_rates(mut report, previous, current)
+    }
+    previous = current
+}

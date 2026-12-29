@@ -1,0 +1,90 @@
+namespace bhwinfo
+
+// The Win32 host only handles window messages, clipboard and the notification
+// icon. Both display paths share sampling, rolling statistics and alert logic.
+priv fn panel_summary(s: UiState) -> str {
+    let cpu = find_sensor_value(s.report.sensors, "cpu-load", "")
+    let gpu = find_sensor_value(s.report.sensors, "gpu-load", "")
+    let memory = s.report.memory
+    let text = if s.auto_refresh { "bhwinfo" } else { "Paused" }
+    if !cpu.is_empty() { text = "$text   CPU $cpu" }
+    if !gpu.is_empty() { text = "$text   GPU $gpu" }
+    if memory.total_kb > 0 { text = "$text   RAM ${format_pct(memory.used_kb, memory.total_kb)}" }
+    let temp = hottest(s.report.sensors)
+    if temp > -1000.0 { text = "$text   ${fmt_one_dec(temp)} °C" }
+    let n = alert_count(s)
+    if n > 0 { text = "$text   Alerts $n" }
+    text
+}
+
+priv fn panel_body(s: UiState, inventory: bool) -> str {
+    if inventory {
+        let cfg = parse_args(["--no-color"])
+        return render_report(s.report, cfg.opts).replace("\n", "\r\n")
+    }
+    let out = std.text.Builder.from_str("${s.report.cpu.model}    /    ${interval_label(s.interval_ms)}\r\n\r\n")
+    for sn in s.report.sensors {
+        if sn.kind.ends_with("-info") { continue }
+        let label = if sn.label.is_empty() { sn.name.clone() } else { sn.label.clone() }
+        out.push_str("$label    ${sn.value}")
+        if s.sensor_stats.get_view(sensor_id(sn)) is .Some(stat) {
+            out.push_str("    •    min ${fmt_one_dec(stat.min_v)}    max ${fmt_one_dec(stat.max_v)}    avg ${fmt_one_dec(stat.mean)}")
+        }
+        out.push_str("\r\n")
+    }
+    out.finish()
+}
+
+priv fn run_windows_panel(mut state: UiState, hidden: bool) -> u8 needs { WinProbe, std.sys.Clock } {
+    if WinProbe.panel_open(if hidden { 1u64 } else { 0u64 }) == 0 { return 2 }
+    defer WinProbe.panel_close()
+    record_readings(mut state)
+    let inventory = false
+    let visible = true
+    let last = std.sys.Clock.now()
+    loop {
+        let summary = ui.engine.shell_bytes(panel_summary(state))
+        let body = ui.engine.shell_bytes(if visible { panel_body(state, inventory) } else { "" })
+        let flags = if !state.auto_refresh { 8u64 } else { 0u64 }
+        for i in 0u64..3u64 {
+            if state.above[i] { flags += [1u64, 2u64, 4u64][i] }
+        }
+        WinProbe.panel_show(summary.view_of(), body.view_of(), flags)
+        let elapsed = (std.num.max(last, std.sys.Clock.now()) - last) / 1000000
+        let wait = if state.auto_refresh { state.interval_ms - std.num.min(elapsed, state.interval_ms) } else { 60000u64 }
+        let event = WinProbe.panel_poll(wait)
+        visible = event < 256
+        let action = event % 256
+        if action == 1 { break }
+        if action == 2 { handle_ui(mut state, .ToggleAuto) }
+        if action == 4 { handle_ui(mut state, .CycleInterval) }
+        if action == 5 { inventory = !inventory }
+        if action == 6 { handle_ui(mut state, .ResetSession) }
+        let now = std.sys.Clock.now()
+        if action == 3 {
+            state.report = probe_windows()
+            record_readings(mut state)
+            last = now
+        } else if state.auto_refresh && now >= last && now - last >= state.interval_ms * 1000000 {
+            refresh_windows(mut state.report)
+            record_readings(mut state)
+            last = now
+        }
+    }
+    0
+}
+
+test "tray panel shares dashboard telemetry and rejects incompatible inputs" {
+    let c = parse_args(["--tray"])
+    assert c.want_ui && c.panel && c.tray && c.error.is_empty()
+    assert !parse_args(["--tray", "--screenshot", "a.png"]).error.is_empty()
+    assert !parse_args(["--panel", "--replay", "a.ndjson"]).error.is_empty()
+    let s = dashboard_state(empty_hw_report(), 0, false)
+    s.report.sensors = [SensorInfo { name: "pkg", kind: "thermal", label: "Package", value: "96.5 °C" }]
+    record_readings(mut s)
+    s.report.sensors[0].value = "90.5 °C"
+    record_readings(mut s)
+    assert panel_summary(s).contains("Alerts 1")
+    assert panel_body(s, false).contains("max 96.5")
+    assert panel_body(s, false).contains("avg 93.5")
+}

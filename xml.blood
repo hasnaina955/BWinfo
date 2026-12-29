@@ -1,0 +1,155 @@
+namespace bhwinfo
+
+// Only literal schema names reach the tag position. Device strings are XML 1.0 text.
+priv fn xml_field(mut b: std.text.Builder, tag: str, value: str) {
+    b.push_str("<$tag>")
+    for c in value.chars() {
+        match c {
+            38 => b.push_str("&amp;"),
+            60 => b.push_str("&lt;"),
+            62 => b.push_str("&gt;"),
+            13 => b.push_str("&#13;"),
+            _ => {
+                if c == 9 || c == 10 || (c >= 32 && c != 65534 && c != 65535) {
+                    b.push_char(c)
+                }
+            }
+        }
+    }
+    b.push_str("</$tag>")
+}
+
+/// The nine inventory sections match the JSON names, including zero-entry collections.
+pub fn render_xml(r: HwReport) -> str {
+    let b = std.text.Builder.from_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<bhwinfo>\n")
+    b.push_str("  <system>")
+    xml_field(mut b, "hostname", r.system.hostname)
+    xml_field(mut b, "os_name", r.system.os_name)
+    xml_field(mut b, "kernel", r.system.kernel)
+    xml_field(mut b, "uptime_secs", "${r.system.uptime_secs}")
+    xml_field(mut b, "load_1", r.system.load_1)
+    xml_field(mut b, "load_5", r.system.load_5)
+    xml_field(mut b, "load_15", r.system.load_15)
+    xml_field(mut b, "vendor", r.system.vendor)
+    xml_field(mut b, "product", r.system.product)
+    xml_field(mut b, "bios_vendor", r.system.bios_vendor)
+    xml_field(mut b, "bios_version", r.system.bios_version)
+    xml_field(mut b, "bios_date", r.system.bios_date)
+    xml_field(mut b, "board_vendor", r.system.board_vendor)
+    xml_field(mut b, "board_name", r.system.board_name)
+    b.push_str("</system>\n")
+    b.push_str("  <cpu>")
+    xml_field(mut b, "vendor", r.cpu.vendor)
+    xml_field(mut b, "model", r.cpu.model)
+    xml_field(mut b, "family", r.cpu.family)
+    xml_field(mut b, "model_num", r.cpu.model_num)
+    xml_field(mut b, "stepping", r.cpu.stepping)
+    xml_field(mut b, "microcode", r.cpu.microcode)
+    xml_field(mut b, "sockets", "${r.cpu.sockets}")
+    xml_field(mut b, "physical_cores", "${r.cpu.physical_cores}")
+    xml_field(mut b, "logical_threads", "${r.cpu.logical_threads}")
+    xml_field(mut b, "mhz", r.cpu.mhz)
+    xml_field(mut b, "cache_kb", "${r.cpu.cache_kb}")
+    xml_field(mut b, "bogomips", r.cpu.bogomips)
+    xml_field(mut b, "address_sizes", r.cpu.address_sizes)
+    xml_field(mut b, "virtualization", r.cpu.virtualization)
+    xml_field(mut b, "flags_count", "${r.cpu.flags_count}")
+    xml_field(mut b, "has_sse4_2", "${r.cpu.has_sse4_2}")
+    xml_field(mut b, "has_aes", "${r.cpu.has_aes}")
+    xml_field(mut b, "has_avx2", "${r.cpu.has_avx2}")
+    xml_field(mut b, "has_avx512", "${r.cpu.has_avx512}")
+    b.push_str("</cpu>\n")
+    b.push_str("  <memory>")
+    xml_field(mut b, "total_kb", "${r.memory.total_kb}")
+    xml_field(mut b, "free_kb", "${r.memory.free_kb}")
+    xml_field(mut b, "available_kb", "${r.memory.available_kb}")
+    xml_field(mut b, "used_kb", "${r.memory.used_kb}")
+    xml_field(mut b, "buffers_kb", "${r.memory.buffers_kb}")
+    xml_field(mut b, "cached_kb", "${r.memory.cached_kb}")
+    xml_field(mut b, "swap_total_kb", "${r.memory.swap_total_kb}")
+    xml_field(mut b, "swap_free_kb", "${r.memory.swap_free_kb}")
+    xml_field(mut b, "swap_used_kb", "${r.memory.swap_used_kb}")
+    xml_field(mut b, "huge_pages_total", "${r.memory.huge_pages_total}")
+    xml_field(mut b, "huge_page_size_kb", "${r.memory.huge_page_size_kb}")
+    b.push_str("</memory>\n")
+    b.push_str("  <disks>")
+    for row in r.disks {
+        b.push_str("<disk>")
+        xml_field(mut b, "name", row.name)
+        xml_field(mut b, "kind", row.kind)
+        xml_field(mut b, "size_bytes", "${row.size_bytes}")
+        xml_field(mut b, "rotational", "${row.rotational}")
+        xml_field(mut b, "removable", "${row.removable}")
+        xml_field(mut b, "vendor", row.vendor)
+        xml_field(mut b, "model", row.model)
+        b.push_str("<mounts>")
+        for path in row.mounts { xml_field(mut b, "mount", path) }
+        b.push_str("</mounts>")
+        b.push_str("</disk>")
+    }
+    b.push_str("</disks>\n")
+    b.push_str("  <network>")
+    for row in r.network {
+        b.push_str("<interface>")
+        xml_field(mut b, "name", row.name)
+        xml_field(mut b, "mac", row.mac)
+        xml_field(mut b, "mtu", "${row.mtu}")
+        xml_field(mut b, "state", row.state)
+        xml_field(mut b, "speed_mbps", row.speed_mbps)
+        xml_field(mut b, "driver", row.driver)
+        xml_field(mut b, "rx_bytes", "${row.rx_bytes}")
+        xml_field(mut b, "tx_bytes", "${row.tx_bytes}")
+        xml_field(mut b, "rx_packets", "${row.rx_packets}")
+        xml_field(mut b, "tx_packets", "${row.tx_packets}")
+        b.push_str("</interface>")
+    }
+    b.push_str("</network>\n")
+    b.push_str("  <pci>")
+    for row in r.pci {
+        b.push_str("<device>")
+        xml_field(mut b, "slot", row.slot)
+        xml_field(mut b, "vendor_id", row.vendor_id)
+        xml_field(mut b, "device_id", row.device_id)
+        xml_field(mut b, "class_code", row.class_code)
+        xml_field(mut b, "vendor_name", row.vendor_name)
+        xml_field(mut b, "class_name", row.class_name)
+        xml_field(mut b, "driver", row.driver)
+        xml_field(mut b, "subsys_id", row.subsys_id)
+        b.push_str("</device>")
+    }
+    b.push_str("</pci>\n")
+    b.push_str("  <usb>")
+    for row in r.usb {
+        b.push_str("<device>")
+        xml_field(mut b, "bus_id", row.bus_id)
+        xml_field(mut b, "vendor_id", row.vendor_id)
+        xml_field(mut b, "product_id", row.product_id)
+        xml_field(mut b, "manufacturer", row.manufacturer)
+        xml_field(mut b, "product", row.product)
+        xml_field(mut b, "speed", row.speed)
+        b.push_str("</device>")
+    }
+    b.push_str("</usb>\n")
+    b.push_str("  <sensors>")
+    for row in r.sensors {
+        b.push_str("<sensor>")
+        xml_field(mut b, "name", row.name)
+        xml_field(mut b, "kind", row.kind)
+        xml_field(mut b, "label", row.label)
+        xml_field(mut b, "value", row.value)
+        b.push_str("</sensor>")
+    }
+    b.push_str("</sensors>\n")
+    b.push_str("  <power>")
+    for row in r.power {
+        b.push_str("<supply>")
+        xml_field(mut b, "name", row.name)
+        xml_field(mut b, "kind", row.kind)
+        xml_field(mut b, "status", row.status)
+        xml_field(mut b, "capacity_pct", row.capacity_pct)
+        b.push_str("</supply>")
+    }
+    b.push_str("</power>\n")
+    b.push_str("</bhwinfo>\n")
+    b.finish()
+}

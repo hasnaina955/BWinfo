@@ -88,7 +88,9 @@ priv fn classify_disk(name: str, rotational: bool) -> str {
         "PMEM"
     } else if name.starts_with("loop") {
         "Loop"
-    } else if name.starts_with("ram") {
+    } else if name.starts_with("dm-") || (name.starts_with("md") && is_all_digits(name, 2)) {
+        "Volume"
+    } else if name.starts_with("ram") || name.starts_with("zram") {
         "RAM"
     } else if name.starts_with("mmcblk") {
         "eMMC/SD"
@@ -103,23 +105,29 @@ priv fn classify_disk(name: str, rotational: bool) -> str {
 pub fn probe_disks(root: str, include_loop: bool) -> Vec<DiskInfo> needs { std.sys.Fs } {
     let out: Vec<DiskInfo> = []
     let block_dir = join_root(root, "/sys/class/block")
-    let mounts_text = read_trimmed(join_root(root, "/proc/mounts"))
     let names = list_sorted_names(block_dir)
+    if names.is_empty() { return out }
+    let mounts_text = read_trimmed(join_root(root, "/proc/mounts"))
+    // Share a parsed table across drives. The single-device path can filter
+    // unrelated rows before decoding their mount paths.
+    let mount_table: Vec<DeviceMount> = if names.len() > 1 { device_mounts(mounts_text, "") } else { [] }
     for name in names {
         if !include_loop && name.starts_with("loop") {
             continue
         }
         let dev_dir = "${block_dir}/${name}"
         let sectors = parse_leading_u64(read_trimmed("${dev_dir}/size"))
-        let size_bytes = sectors * 512
+        let size_bytes = if sectors > std.u64.MAX / 512 { 0u64 } else { sectors * 512 }
         let rot_str = read_trimmed("${dev_dir}/queue/rotational")
         let rotational = rot_str == "1"
         let rem_str = read_trimmed("${dev_dir}/removable")
         let removable = rem_str == "1"
         let vendor = read_trimmed("${dev_dir}/device/vendor")
         let model = read_trimmed("${dev_dir}/device/model")
-        let kind = classify_disk(name, rotational)
-        let mounts = parse_mounts_for_dev(mounts_text, name)
+        let kind = if !read_trimmed("$dev_dir/partition").is_empty() { "Partition" }
+            else { classify_disk(name, rotational) }
+        let mounts = if names.len() == 1 { parse_mounts_for_dev(mounts_text, name) }
+            else { mounts_for_device(mount_table, name) }
         out.push(DiskInfo {
             name: name.clone(),
             kind,
@@ -136,9 +144,12 @@ pub fn probe_disks(root: str, include_loop: bool) -> Vec<DiskInfo> needs { std.s
 
 /// Probe network interfaces from `/sys/class/net` and `/proc/net/dev`.
 pub fn probe_network(root: str) -> Vec<NetInfo> needs { std.sys.Fs } {
+    network_with_counters(root, parse_net_dev(read_trimmed(join_root(root, "/proc/net/dev"))))
+}
+
+priv fn network_with_counters(root: str, counters: Map<str, NetCounters>) -> Vec<NetInfo> needs { std.sys.Fs } {
     let out: Vec<NetInfo> = []
     let net_dir = join_root(root, "/sys/class/net")
-    let counters = parse_net_dev(read_trimmed(join_root(root, "/proc/net/dev")))
     let names = list_sorted_names(net_dir)
     for name in names {
         let iface_dir = "${net_dir}/${name}"
@@ -241,6 +252,13 @@ pub fn probe_usb(root: str) -> Vec<UsbDevice> needs { std.sys.Fs } {
 
 /// Probe thermal zones, cooling devices, and hwmon sensors.
 pub fn probe_sensors(root: str) -> Vec<SensorInfo> needs { std.sys.Fs } {
+    let out = active_sensors(root)
+    append_displays(mut out, root)
+    append_dimms(mut out, root)
+    out
+}
+
+priv fn active_sensors(root: str) -> Vec<SensorInfo> needs { std.sys.Fs } {
     let out: Vec<SensorInfo> = []
     let thermal_dir = join_root(root, "/sys/class/thermal")
     let tnames = list_sorted_names(thermal_dir)
@@ -252,7 +270,7 @@ pub fn probe_sensors(root: str) -> Vec<SensorInfo> needs { std.sys.Fs } {
             let value = if temp_raw.is_empty() {
                 ""
             } else {
-                format_millidegrees(temp_raw)
+                measured_value(temp_raw, 1000, "°C")
             }
             if !value.is_empty() {
                 out.push(SensorInfo { name: name.clone(), kind: "thermal", label: kind, value })
@@ -264,49 +282,13 @@ pub fn probe_sensors(root: str) -> Vec<SensorInfo> needs { std.sys.Fs } {
             out.push(SensorInfo { name: name.clone(), kind: "cooling", label: kind, value })
         }
     }
-    let hwmon_dir = join_root(root, "/sys/class/hwmon")
-    let hnames = list_sorted_names(hwmon_dir)
-    for hname in hnames {
-        let dir = "${hwmon_dir}/${hname}"
-        let chip = read_trimmed("${dir}/name")
-        let files = list_sorted_names(dir)
-        for f in files {
-            if f.starts_with("temp") && f.ends_with("_input") {
-                let prefix = (try f.strip_suffix("_input")).ok() ?? f.clone()
-                let label = read_trimmed("${dir}/${prefix}_label")
-                let val_raw = read_trimmed("${dir}/${f}")
-                if !val_raw.is_empty() {
-                    let display_label = if label.is_empty() { "${chip} ${prefix}" } else { "${chip} ${label}" }
-                    out.push(SensorInfo {
-                        name: "${hname}/${prefix}",
-                        kind: "hwmon-temp",
-                        label: display_label,
-                        value: format_millidegrees(val_raw),
-                    })
-                }
-            }
-        }
-    }
+    append_graphics(mut out, root)
+    append_hwmon(mut out, root)
+    append_cpu_clocks(mut out, root)
+    append_battery(mut out, root)
+    append_pressure(mut out, root)
+    append_memory_errors(mut out, root)
     out
-}
-
-priv fn format_millidegrees(raw: str) -> str {
-    let mc = (try std.num.parse_i64(raw.trim())).ok()
-    match mc {
-        .None => raw.clone(),
-        .Some(v) => {
-            let neg = v < 0
-            let abs_v: u64 = if neg { (0 - v).to_u64() } else { v.to_u64() }
-            let whole = abs_v / 1000
-            let tenth = ((abs_v % 1000) + 50) / 100
-            let sign = if neg { "-" } else { "" }
-            if tenth >= 10 {
-                "${sign}${whole + 1}.0 °C"
-            } else {
-                "${sign}${whole}.${tenth} °C"
-            }
-        }
-    }
 }
 
 /// Probe batteries and AC adapters from `/sys/class/power_supply`.
@@ -318,6 +300,13 @@ pub fn probe_power(root: str) -> Vec<PowerInfo> needs { std.sys.Fs } {
         let dir = "${pdir}/${name}"
         let kind = read_trimmed("${dir}/type")
         let status = read_trimmed("${dir}/status")
+        if status.is_empty() {
+            status = match read_trimmed("${dir}/online") {
+                "1" => "Online",
+                "0" => "Offline",
+                _ => "",
+            }
+        }
         let cap_raw = read_trimmed("${dir}/capacity")
         let capacity_pct = if cap_raw.is_empty() { "" } else { "${cap_raw}%" }
         out.push(PowerInfo { name: name.clone(), kind, status, capacity_pct })
@@ -338,4 +327,20 @@ pub fn probe_all(root: str, include_loop: bool) -> HwReport needs { std.sys.Fs, 
         sensors: probe_sensors(root),
         power: probe_power(root),
     }
+}
+
+/// Section filters skip unrelated filesystem probes. JSON always carries all nine sections.
+pub fn probe_sections(root: str, include_loop: bool, opts: RenderOptions) -> HwReport needs { std.sys.Fs, std.sys.Env } {
+    if opts.json { return probe_all(root, include_loop) }
+    let report = empty_hw_report()
+    if opts.show_sys { report.system = probe_system(root) }
+    if opts.show_cpu { report.cpu = probe_cpu(root) }
+    if opts.show_mem { report.memory = probe_memory(root) }
+    if opts.show_disk { report.disks = probe_disks(root, include_loop) }
+    if opts.show_net { report.network = probe_network(root) }
+    if opts.show_pci { report.pci = probe_pci(root) }
+    if opts.show_usb { report.usb = probe_usb(root) }
+    if opts.show_sensors { report.sensors = probe_sensors(root) }
+    if opts.show_power { report.power = probe_power(root) }
+    report
 }

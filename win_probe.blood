@@ -1,7 +1,13 @@
 namespace bhwinfo
 
 pub extern service WinProbe {
+    fn panel_open(hidden: u64) -> u64 = "bhwinfo_win_panel_open"
+    fn panel_show(summary: [u8], body: [u8], flags: u64) = "bhwinfo_win_panel_show"
+    fn panel_poll(timeout: u64) -> u64 = "bhwinfo_win_panel_poll"
+    fn panel_close() = "bhwinfo_win_panel_close"
     fn probe_json(mut buf: [u8]) -> u64 = "bhwinfo_win_probe_json"
+    fn live_json(mut buf: [u8]) -> u64 = "bhwinfo_win_live_json"
+    fn firmware(mut buf: [u8]) -> u64 = "bhwinfo_win_firmware"
     fn enable_vt() -> u64 = "bhwinfo_win_enable_vt"
     fn pause_if_standalone() = "bhwinfo_win_pause_if_standalone"
     fn detach_console_if_standalone() = "bhwinfo_win_detach_console_if_standalone"
@@ -98,31 +104,94 @@ priv fn empty_hw_report() -> HwReport {
     }
 }
 
-/// Probe native Windows hardware via `win_probe.c` and decode into `HwReport`.
-pub fn probe_windows() -> HwReport needs { WinProbe } {
-    let cap: u64 = 262144
-    let buf: Vec<u8> = Vec.filled<u8>(cap, 0u8)
-    let needed = WinProbe.probe_json(mut buf.items.slice_mut(0, cap))
-    let raw_bytes: Vec<u8> = if needed > cap && needed <= 4194304 {
-        let cap2 = needed + 1024
-        let buf2: Vec<u8> = Vec.filled<u8>(cap2, 0u8)
-        let needed2 = WinProbe.probe_json(mut buf2.items.slice_mut(0, cap2))
-        if needed2 == 0 || needed2 > cap2 {
-            return empty_hw_report()
+@derive(std.Json)
+struct WindowsLive {
+    uptime_secs: u64,
+    memory: MemInfo,
+    network: Vec<NetInfo>,
+    sensors: Vec<SensorInfo>,
+    power: Vec<PowerInfo>,
+}
+
+priv fn windows_json(live: bool) -> str needs { WinProbe } {
+    let cap: u64 = if live { 32768 } else { 131072 }
+    while cap <= 4194304 {
+        let buf = Vec.filled<u8>(cap, 0u8)
+        let needed = if live {
+            WinProbe.live_json(mut buf.items.slice_mut(0, cap))
+        } else {
+            WinProbe.probe_json(mut buf.items.slice_mut(0, cap))
         }
-        buf2.slice(0, needed2)
-    } else if needed == 0 || needed > cap {
-        return empty_hw_report()
-    } else {
-        buf.slice(0, needed)
+        if needed == 0 { break }
+        if needed <= cap {
+            return (try std.text.from_utf8(buf.slice(0, needed))).ok() ?? ""
+        }
+        // Device lists can grow between the size probe and the retry.
+        cap = std.num.max(needed, cap * 2)
     }
-    let json_text = (try std.text.from_utf8(raw_bytes)).ok() ?? ""
-    if json_text.is_empty() {
-        return empty_hw_report()
+    ""
+}
+
+// RawSMBIOSData begins with an eight-byte header. Each structure is followed by
+// a variable-length string table, including two terminators even for empty tables.
+priv fn append_windows_dimms(mut sensors: Vec<SensorInfo>, bytes: Vec<u8>, length: u64) {
+    if length < 8 || length > bytes.len() { return }
+    let end = 8 + inventory_word(bytes, 4) + 65536 * inventory_word(bytes, 6)
+    if end > length { return }
+    let start: u64 = 8
+    while start + 4 <= end {
+        let kind = bytes[start]
+        let size = bytes[start + 1].to_u64()
+        if kind == 127 || size < 4 { break }
+        let cursor = start + size
+        while cursor + 1 < end && (bytes[cursor] != 0 || bytes[cursor + 1] != 0) {
+            cursor += 1
+        }
+        if cursor + 1 >= end { break }
+        if kind == 17 {
+            let handle = inventory_word(bytes, start + 2)
+            append_dmi_memory(mut sensors, bytes.slice(start, cursor + 2), "17-$handle")
+        }
+        start = cursor + 2
     }
-    let decoded = (try std.json.decode<HwReport>(json_text)).ok()
-    match decoded {
-        .Some(r) => enrich_pci_names(move r),
+}
+
+priv fn windows_dimms(mut report: HwReport) needs { WinProbe } {
+    let header = Vec.filled<u8>(8u64, 0u8)
+    let size = WinProbe.firmware(mut header.items.slice_mut(0, 8u64))
+    if size < 8 || size > 4194304 { return }
+    let buf = Vec.filled<u8>(size, 0u8)
+    let count = WinProbe.firmware(mut buf.items.slice_mut(0, size))
+    append_windows_dimms(mut report.sensors, buf, count)
+}
+
+/// Apply a complete sample atomically. Static inventory is collected on explicit rescans.
+pub fn refresh_windows(mut report: HwReport) needs { WinProbe } {
+    let inventory: Vec<SensorInfo> = []
+    for sensor in report.sensors {
+        if sensor.kind.ends_with("-info") { inventory.push(sensor.clone()) }
+    }
+    let .Some(sample) = (try std.json.decode<WindowsLive>(windows_json(true))).ok() else {
+        // A failed poll must not keep publishing stale sensor values.
+        report.sensors = inventory
+        return
+    }
+    report.system.uptime_secs = sample.uptime_secs
+    report.memory = sample.memory
+    report.network = sample.network
+    report.sensors = sample.sensors
+    for item in inventory { report.sensors.push(item.clone()) }
+    report.power = sample.power
+}
+
+/// Decode a complete native Windows inventory, including PCI and USB metadata.
+pub fn probe_windows() -> HwReport needs { WinProbe } {
+    match (try std.json.decode<HwReport>(windows_json(false))).ok() {
+        .Some(r) => {
+            let report = enrich_pci_names(move r)
+            windows_dimms(mut report)
+            report
+        }
         .None => empty_hw_report(),
     }
 }

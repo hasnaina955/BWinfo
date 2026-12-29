@@ -1,0 +1,104 @@
+namespace bhwinfo
+
+// Exercise the regular CLI with the in-memory Linux backend on every platform.
+priv fn run_cli() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinProbe } {
+    let cfg = parse_args(std.os.args())
+    run_cli_native(move cfg, false)
+}
+
+test "CLI validates sampling, format and alert flags" {
+    let endless = parse_args(["--watch", "125", "--ndjson"])
+    assert endless.error.is_empty()
+    assert endless.count == 0 && endless.interval_ms == 125
+    let fixed = parse_args(["--count", "3", "--watch", "250"])
+    assert fixed.count == 3 && fixed.interval_ms == 250
+    assert !parse_args(["--watch", "99"]).error.is_empty()
+    assert !parse_args(["--watch", "300ms"]).error.is_empty()
+    assert !parse_args(["--count", "0"]).error.is_empty()
+    assert !parse_args(["--alert-memory", "110"]).error.is_empty()
+    assert !parse_args(["--alert-temp", "-1"]).error.is_empty()
+    assert !parse_args(["--diff"]).error.is_empty()
+    assert !parse_args(["--json", "--csv"]).error.is_empty()
+    assert !parse_args(["--html", "--watch", "500"]).error.is_empty()
+    assert !parse_args(["--xml", "--count", "3"]).error.is_empty()
+    let shot = parse_args(["--overlay", "--screenshot", "overlay.png"])
+    assert shot.want_ui && shot.overlay && shot.screenshot == "overlay.png"
+}
+
+test "NDJSON logs complete samples and sends alert transitions to stderr" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Clock.Test, bhwinfo.WinProbe } {
+        write_mock("/proc/meminfo", "MemTotal: 10000 kB\nMemAvailable: 1000 kB\n")?
+        write_mock("/sys/class/thermal/thermal_zone1/type", "CPU package\n")?
+        write_mock("/sys/class/thermal/thermal_zone1/temp", "84200\n")?
+        let cfg = parse_args(["--ndjson", "--watch", "250", "--count", "2", "--alert-temp", "84", "--alert-memory", "90"])
+        assert run_cli_native(move cfg, false) == 3
+        let data = std.sys.Stdio.Capture.stdout_text()?
+        let lines = data.trim().lines()
+        assert lines.len() == 2
+        assert lines[0].contains("\"sample\":1")
+        assert lines[1].contains("\"sample\":2")
+        assert lines[1].contains("\"timestamp\":")
+        assert lines[1].contains("\"report\":{")
+        assert lines[1].contains("\"value\":\"84.2 °C\"")
+        assert lines[1].contains("\"limit\":\"90%\"")
+        let alerts = std.sys.Stdio.Capture.stderr_text()?
+        assert alerts.trim().lines().len() == 2
+        assert alerts.contains("ALERT")
+        assert alerts.contains("RAM used")
+        assert alerts.contains("CPU package")
+    }
+}
+
+test "CSV quotes labels, header appears once, thermal limits do not trip alerts" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let r = probe_all("/mock", false)
+        let reading = SensorInfo { name: "t1", kind: "hwmon-temp", label: "=1,\"CPU\"", value: "87.5 °C" }
+        let limit = SensorInfo { name: "limit", kind: "thermal-limit", label: "Max", value: "95.0 °C" }
+        r.sensors = [reading, limit]
+        let cfg = parse_args(["--csv", "--sensors", "--alert-temp", "87"])
+        let csv = render_csv(r, cfg, 1, "now")
+        assert csv.starts_with("timestamp,sample,")
+        assert csv.contains("\"'=1,\"\"CPU\"\"\",\"87.5\",\"°C\",1")
+        assert csv.contains("\"95.0\",\"°C\",0")
+        assert !render_csv(r, cfg, 2, "now").contains("timestamp")
+        assert monitor_alerts(r, cfg).len() == 1
+    }
+}
+
+test "HTML escapes hardware strings and honors section filters" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let r = probe_all("/mock", false)
+        r.system.hostname = "</h1><script>bad()</script>"
+        r.cpu.model = "Invisible CPU"
+        let html = render_html(r, parse_args(["--html", "--sys"]).opts, "now")
+        assert html.contains("&lt;script&gt;bad()&lt;/script&gt;")
+        assert !html.contains("<script>bad()")
+        assert !html.contains("Invisible CPU")
+    }
+}
+
+test "inventory diff ignores volatile counters, reports replacement, removal and addition" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Clock.Test, bhwinfo.WinProbe } {
+        write_mock("/old/proc/sys/kernel/hostname", "testbox")?
+        write_mock("/new/proc/sys/kernel/hostname", "testbox")?
+        write_mock("/old/proc/uptime", "1.0 2.0")?
+        write_mock("/new/proc/uptime", "10.0 23.0")?
+        let before = probe_all("/old", false)
+        let after = probe_all("/new", false)
+        let cfg = parse_args(["--diff", "/before.json", "--root", "/new"])
+        assert diff_hardware(before, after, cfg.opts) == "No inventory changes.\n"
+        before.cpu.model = "Old CPU"
+        before.system.board_name = "Board"
+        write_mock("/before.json", std.json.encode_pretty(before))?
+        write_mock("/new/proc/cpuinfo", "processor : 0\nmodel name : New CPU\n")?
+        write_mock("/new/sys/bus/usb/devices/1-2/idVendor", "1234")?
+        write_mock("/new/sys/bus/usb/devices/1-2/idProduct", "5678")?
+        assert run_cli_native(move cfg, false) == 0
+        let diff = std.sys.Stdio.Capture.stdout_text()?
+        assert diff.contains("Old CPU")
+        assert diff.contains("New CPU")
+        assert diff.contains("- System")
+        assert diff.contains("+ USB")
+        assert !diff.contains("Uptime")
+    }
+}

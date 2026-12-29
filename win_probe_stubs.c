@@ -1,6 +1,18 @@
 #include <stddef.h>
 #include <stdint.h>
 
+uint64_t bhwinfo_win_firmware(uint8_t *buf, size_t len) {
+    (void)buf;
+    (void)len;
+    return 0;
+}
+
+uint64_t bhwinfo_win_live_json(uint8_t *buf, size_t len) {
+    (void)buf;
+    (void)len;
+    return 0;
+}
+
 uint64_t bhwinfo_win_probe_json(uint8_t *buf, size_t len) {
     (void)buf;
     (void)len;
@@ -14,3 +26,11 @@ uint64_t bhwinfo_win_enable_vt(void) {
 void bhwinfo_win_pause_if_standalone(void) {}
 
 void bhwinfo_win_detach_console_if_standalone(void) {}
+
+uint64_t bhwinfo_win_panel_open(uint64_t hidden) { (void)hidden; return 0; }
+void bhwinfo_win_panel_show(const uint8_t *summary, size_t summary_len,
+                            const uint8_t *body, size_t body_len, uint64_t flags) {
+    (void)summary; (void)summary_len; (void)body; (void)body_len; (void)flags;
+}
+uint64_t bhwinfo_win_panel_poll(uint64_t timeout) { (void)timeout; return 1; }
+void bhwinfo_win_panel_close(void) {}

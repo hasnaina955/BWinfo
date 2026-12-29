@@ -1,0 +1,60 @@
+namespace bhwinfo
+
+// The on-disk schema matches --ndjson. Decode one report at a time so the
+// dashboard never holds a full hardware inventory per sample.
+@derive(std.Json)
+priv struct RecordedSample {
+    timestamp: str,
+    sample: u64,
+    alerts: Vec<MonitorAlert>,
+    report: HwReport,
+}
+
+priv fn load_recording(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let .Some(file) = (try std.sys.Fs.read_text(path)).ok() else { return [] }
+    let rows: Vec<str> = []
+    for row in file.lines() {
+        if !row.trim().is_empty() { rows.push(row.clone()) }
+    }
+    rows
+}
+
+priv fn replay_sample(mut s: UiState, rows: Vec<str>, index: u64) -> bool {
+    if index >= rows.len() { return false }
+    let .Some(frame) = (try std.json.decode<RecordedSample>(rows[index])).ok() else { return false }
+    s.report = move frame.report
+    s.position = index + 1
+    s.duration = rows.len()
+    s.recorded_at = frame.timestamp
+    if index == 0 {
+        handle_ui(mut s, .ResetSession)
+    } else {
+        record_readings(mut s)
+    }
+    if s.position == s.duration { s.auto_refresh = false }
+    true
+}
+
+test "dashboard replay preserves recorded peaks and handles missing or corrupt samples" {
+    let cfg = parse_args(["--replay", "run.ndjson", "--tab", "5"])
+    assert cfg.want_ui && cfg.error.is_empty() && cfg.replay == "run.ndjson"
+    assert !parse_args(["--replay", "machine", "--root", "other"]).error.is_empty()
+    assert !parse_args(["--replay", "machine", "--watch", "100"]).error.is_empty()
+    let record = parse_args(["--ndjson"])
+    let r = empty_hw_report()
+    r.sensors = [SensorInfo { name: "package", kind: "thermal", label: "Package", value: "65.0 °C" }]
+    let rows: Vec<str> = [monitor_output(r, record, 1, "first", [])]
+    r.sensors[0].value = "96.0 °C"
+    rows.push(monitor_output(r, record, 2, "second", []))
+    r.sensors[0].value = "60.0 °C"
+    rows.push(monitor_output(r, record, 3, "third", []))
+    let s = dashboard_state(empty_hw_report(), 0, false)
+    for i in 0u64..3u64 { assert replay_sample(mut s, rows, i) }
+    assert s.duration == 3 && s.position == 3 && !s.auto_refresh
+    assert s.peaks[0] == 96.0 && s.spikes[0] == 1 && !s.above[0]
+    assert s.recorded_at == "third"
+    assert !replay_sample(mut s, rows, 3)
+    assert !replay_sample(mut s, ["{}"], 0)
+    assert replay_sample(mut s, rows, 0)
+    assert s.peaks[0] == 65.0 && s.spikes[0] == 0 && s.cpu_hist.len() == 1
+}
