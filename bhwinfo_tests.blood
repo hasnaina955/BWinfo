@@ -241,3 +241,9 @@ test "cli exit codes and NO_COLOR handling" {
         assert forced_col.contains("\x1b[")
     }
 }
+
+test "compact_kernel shortens Linux proc version and preserves Windows build" {
+    assert compact_kernel("Linux version 6.18.65 (devbox@devbox) (gcc 16.2.0) #1-DevBox SMP") == "Linux 6.18.65"
+    assert compact_kernel("Build 26100.3476") == "Build 26100.3476"
+    assert compact_kernel("") == ""
+}

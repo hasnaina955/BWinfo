@@ -240,7 +240,7 @@ priv fn draw_overview(s: UiState, mut v: ui.View<UiMsg>, theme: ui.tokens.Theme)
                 let board = "${r.system.board_vendor} ${r.system.board_name}".trim()
                 ui.kit.card_titled(mut v, "sys", "System", or_unknown(r.system.os_name), .Elevated, theme) { mut v =>
                     kv_row(mut v, "host", "Hostname", or_unknown(r.system.hostname), theme)
-                    kv_row(mut v, "kernel", "Build", or_unknown(r.system.kernel), theme)
+                    kv_row(mut v, "kernel", "Build", or_unknown(compact_kernel(r.system.kernel)), theme)
                     kv_row(mut v, "up", "Uptime", format_uptime(r.system.uptime_secs), theme)
                     if !board.is_empty() {
                         kv_row(mut v, "board", "Motherboard", board, theme)
@@ -493,6 +493,20 @@ priv fn draw_ui(s: UiState, mut v: ui.View<UiMsg>) {
     }
 }
 
+/// Shorten verbose Linux `/proc/version` strings for the Overview card while keeping Windows builds verbatim.
+priv fn compact_kernel(k: str) -> str {
+    let trimmed = k.trim()
+    if trimmed.starts_with("Linux version ") {
+        let rest = (try trimmed.strip_prefix("Linux version ")).ok() ?? trimmed
+        let parts = rest.split_whitespace()
+        let ver = parts.get_cloned(0) ?? ""
+        if !ver.is_empty() {
+            return "Linux ${ver}"
+        }
+    }
+    trimmed
+}
+
 priv fn load_live_report(root: str, include_loop: bool) -> HwReport needs { std.sys.Fs, std.sys.Env, WinProbe } {
     if root.is_empty() && (std.os.target() is .Windows) {
         probe_windows()
@@ -501,11 +515,12 @@ priv fn load_live_report(root: str, include_loop: bool) -> HwReport needs { std.
     }
 }
 
-pub fn run_ui(root: str, include_loop: bool, screenshot_path: str, start_tab: u64) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, ui.WindowHost, WinProbe } {
+pub fn run_ui(root: str, include_loop: bool, screenshot_path: str, start_tab: u64, start_light: bool) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, ui.WindowHost, WinProbe } {
     let initial = load_live_report(root, include_loop)
     let clamped_tab = if start_tab > 3u64 { 0u64 } else { start_tab }
-    let state = UiState { report: initial, tab: clamped_tab }
-    let sh = ui.Window.open(1040.0, 740.0, "bhwinfo", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    let init_theme = active_theme(start_light)
+    let state = UiState { report: initial, tab: clamped_tab, light: start_light }
+    let sh = ui.Window.open(1040.0, 740.0, "bhwinfo", init_theme, ui.SurfaceMode.Standard {})
     if !sh.is_open() {
         return 2u8
     }
