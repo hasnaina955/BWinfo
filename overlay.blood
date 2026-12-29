@@ -1,4 +1,4 @@
-namespace bhwinfo
+namespace bwinfo
 
 // Keep each trace on the same 0–100% scale even if the last sample is unavailable.
 priv fn overlay_channel(mut v: ui.View<UiMsg>, p: Pal, label: str, value: str, history: Vec<f32>, ink: ui.Color) {
@@ -43,7 +43,7 @@ priv fn draw_overlay(s: UiState, mut v: ui.View<UiMsg>) {
     v.col("overlay", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(16.0, 12.0), gap: 9.0, style: bg }) { mut v =>
         v.row("header", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 8.0 }) { mut v =>
             glyph(mut v, 1, p.crimson)
-            v.text("brand", "bhwinfo", name)
+            v.text("brand", "BWinfo", name)
             v.row("control", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .End, gap: 8.0 }) { mut v =>
                 v.text("mode", if s.duration > 0 { "REPLAY" } else if !s.auto_refresh { "PAUSED" } else if s.custom_root { "OFFLINE" } else { "LIVE" }, status)
                 ui.kit.switch_compact(mut v, "auto", "", s.auto_refresh, UiMsg.ToggleAuto, active_theme(s.light))

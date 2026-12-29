@@ -1,4 +1,4 @@
-namespace bhwinfo
+namespace bwinfo
 
 /// Normalize a hex ID like "0x8086" or "1AF4" into lowercase without "0x" prefix.
 pub fn normalize_hex(raw: str) -> str {

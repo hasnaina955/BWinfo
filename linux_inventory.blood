@@ -1,4 +1,4 @@
-namespace bhwinfo
+namespace bwinfo
 
 /// Integer fields in EDID and SMBIOS are little-endian, except the EDID vendor ID.
 priv fn inventory_word(data: Vec<u8>, offset: u64) -> u64 {

@@ -1,4 +1,4 @@
-namespace bhwinfo
+namespace bwinfo
 
 priv fn join_root(root: str, path: str) -> str {
     if root.is_empty() || root == "/" {

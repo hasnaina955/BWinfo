@@ -3,7 +3,7 @@
 set -euo pipefail
 project=$(cd "$(dirname "$0")/.." && pwd)
 workspace=$(dirname "$project")
-out=${1:-"$workspace/bin/bhwinfo.exe"}
+out=${1:-"$workspace/bin/bwinfo.exe"}
 mkdir -p "$(dirname "$out")"
 out=$(realpath -m "$out")
 tmp=$(mktemp -d)
@@ -11,7 +11,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 mkdir "$tmp/obj" "$tmp/blood-obj"
 cd "$workspace"
 test -f workspace.blood && test -f pkg/ui/win/shaders_dxil.inc || {
-    echo "Expected workspace.blood and pkg/ui beside the bhwinfo folder" >&2
+    echo "Expected workspace.blood and pkg/ui beside the bwinfo folder" >&2
     exit 1
 }
 export PATH="${LLVM_BIN:-/usr/lib/llvm-19/bin}:$PATH"
@@ -27,7 +27,7 @@ test -f "$gcc_lib/libgcc.a" && test -f "$sdk/x86_64-w64-mingw32/lib/libucrt.a" |
     echo "Check MINGW_SYSROOT and MINGW_GCC_LIB" >&2
     exit 1
 }
-blood build bhwinfo.main --release --target x86_64-pc-windows-msvc --emit ir -o "$tmp/ir"
+blood build bwinfo.main --release --target x86_64-pc-windows-msvc --emit ir -o "$tmp/ir"
 export objdir="$tmp/blood-obj"
 printf '%s\0' "$tmp"/ir/*.ll | xargs -0 -n1 -P"${BLOOD_JOBS:-3}" bash -c '
     clang --target=x86_64-pc-windows-msvc -Os -Wno-override-module -ffunction-sections -fdata-sections \
@@ -41,17 +41,17 @@ ui=(-Ipkg/ui -Ipkg/ui/mac -Ipkg/ui/win -std=c23 -DWIN32_LEAN_AND_MEAN -DNOMINMAX
 for file in pkg/ui/linux/wayland_stubs.c pkg/ui/win/{text_win,d3d12_win,uia_win,shell_win}.c; do
     clang "${win[@]}" "${ui[@]}" -c "$file" -o "$objdir/$(basename "$file" .c).obj"
 done
-clang "${win[@]}" -Wno-cpp -Wno-cast-function-type-mismatch -ffunction-sections -Os -c bhwinfo/win_probe.c -o "$objdir/win_probe.obj"
-clang "${win[@]}" -ffunction-sections -Os -c bhwinfo/win_panel.c -o "$objdir/panel.obj"
-clang "${win[@]}" -c bhwinfo/tools/mingw-runtime.s -o "$objdir/runtime.obj"
-(cd bhwinfo/assets && x86_64-w64-mingw32-windres --preprocessor=cat -i bhwinfo.rc -O coff -o "$objdir/assets.obj")
+clang "${win[@]}" -Wno-cpp -Wno-cast-function-type-mismatch -ffunction-sections -Os -c "$project/win_probe.c" -o "$objdir/win_probe.obj"
+clang "${win[@]}" -ffunction-sections -Os -c "$project/win_panel.c" -o "$objdir/panel.obj"
+clang "${win[@]}" -c "$project/tools/mingw-runtime.s" -o "$objdir/runtime.obj"
+(cd "$project/assets" && x86_64-w64-mingw32-windres --preprocessor=cat -i bwinfo.rc -O coff -o "$objdir/assets.obj")
 # Resolve DwmFlush from dwmapi before the legacy dcomp import library.
 clang "${win[@]}" -fuse-ld=lld -L"$gcc_lib" -Wl,--stack,16777216 \
     -Wl,--gc-sections,--no-insert-timestamp,--dynamicbase,--nxcompat,--high-entropy-va \
-    -s -static -o "$tmp/bhwinfo.exe" "$objdir"/*.obj "$tmp"/blood-obj/*.obj \
+    -s -static -o "$tmp/bwinfo.exe" "$objdir"/*.obj "$tmp"/blood-obj/*.obj \
     -ladvapi32 -liphlpapi -lsetupapi -lpsapi -lpdh -ld3d12 -ldxgi -ldwrite -ldwmapi -ldcomp \
     -limm32 -lole32 -loleaut32 -ldxguid -luser32 -lgdi32 -lsynchronization -lbcrypt -lws2_32 \
     -luuid -lntdll -lshell32 -lcomctl32 -lwinmm -luserenv -lversion -lrpcrt4 -lshlwapi \
     -lcrypt32 -lwintrust -ldbghelp -lucrt
-install -m 755 "$tmp/bhwinfo.exe" "$out"
+install -m 755 "$tmp/bwinfo.exe" "$out"
 sha256sum "$out"

@@ -1,4 +1,4 @@
-namespace bhwinfo
+namespace bwinfo
 
 priv fn html_escape(text: str) -> str {
     text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
@@ -10,7 +10,7 @@ priv fn html_head() -> str {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>bhwinfo • Hardware report</title>
+<title>BWinfo • Hardware report</title>
 <style>
 :root{color-scheme:dark;--bg:#111114;--card:#19191d;--text:#f6f5f4;--line:#323238;--muted:#afafb8;--signal:#ff6556}
 *{box-sizing:border-box}
@@ -48,7 +48,7 @@ footer{font-size:13px;margin-top:24px}
 </style>
 </head>
 <body>
-<header><strong><svg viewBox="0 0 40 28" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round" d="M0 14H8L14 3L21 25L27 9L31 14H40"/></svg>bhwinfo</strong>"#
+<header><strong><svg viewBox="0 0 40 28" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round" d="M0 14H8L14 3L21 25L27 9L31 14H40"/></svg>BWinfo</strong>"#
 }
 
 priv fn html_end() -> str {
@@ -117,7 +117,7 @@ priv fn render_html(report: HwReport, opts: RenderOptions, timestamp: str) -> st
         out.push_str("<div><dt>${html_escape(row.key)}</dt> <dd>${html_escape(row.value)}</dd></div>")
     }
     if !group.is_empty() { out.push_str("</dl></details>") }
-    out.push_str("<footer>bhwinfo · ${rows.len()} readings</footer>")
+    out.push_str("<footer>BWinfo · ${rows.len()} readings</footer>")
     out.push_str(html_end())
     out.finish()
 }

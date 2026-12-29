@@ -1,16 +1,16 @@
-namespace bhwinfo
+namespace bwinfo
 
 pub extern service WinProbe {
-    fn panel_open(hidden: u64) -> u64 = "bhwinfo_win_panel_open"
-    fn panel_show(summary: [u8], body: [u8], flags: u64) = "bhwinfo_win_panel_show"
-    fn panel_poll(timeout: u64) -> u64 = "bhwinfo_win_panel_poll"
-    fn panel_close() = "bhwinfo_win_panel_close"
-    fn probe_json(mut buf: [u8]) -> u64 = "bhwinfo_win_probe_json"
-    fn live_json(mut buf: [u8]) -> u64 = "bhwinfo_win_live_json"
-    fn firmware(mut buf: [u8]) -> u64 = "bhwinfo_win_firmware"
-    fn enable_vt() -> u64 = "bhwinfo_win_enable_vt"
-    fn pause_if_standalone() = "bhwinfo_win_pause_if_standalone"
-    fn detach_console_if_standalone() = "bhwinfo_win_detach_console_if_standalone"
+    fn panel_open(hidden: u64) -> u64 = "bwinfo_win_panel_open"
+    fn panel_show(summary: [u8], body: [u8], flags: u64) = "bwinfo_win_panel_show"
+    fn panel_poll(timeout: u64) -> u64 = "bwinfo_win_panel_poll"
+    fn panel_close() = "bwinfo_win_panel_close"
+    fn probe_json(mut buf: [u8]) -> u64 = "bwinfo_win_probe_json"
+    fn live_json(mut buf: [u8]) -> u64 = "bwinfo_win_live_json"
+    fn firmware(mut buf: [u8]) -> u64 = "bwinfo_win_firmware"
+    fn enable_vt() -> u64 = "bwinfo_win_enable_vt"
+    fn pause_if_standalone() = "bwinfo_win_pause_if_standalone"
+    fn detach_console_if_standalone() = "bwinfo_win_detach_console_if_standalone"
 }
 
 priv fn enrich_pci_names(move report: HwReport) -> HwReport {

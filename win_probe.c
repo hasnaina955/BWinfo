@@ -1571,7 +1571,7 @@ static void emit_displays(StrBuf *sb, int *first) {
     }
 }
 
-uint64_t bhwinfo_win_firmware(uint8_t *buf, size_t len) {
+uint64_t bwinfo_win_firmware(uint8_t *buf, size_t len) {
     // 'RSMB' is the Windows raw SMBIOS firmware provider.
     return GetSystemFirmwareTable(0x52534D42u, 0, buf, (DWORD)len);
 }
@@ -1777,15 +1777,15 @@ static uint64_t collect_json(uint8_t *buf, size_t len, int live) {
     return need;
 }
 
-uint64_t bhwinfo_win_probe_json(uint8_t *buf, size_t len) {
+uint64_t bwinfo_win_probe_json(uint8_t *buf, size_t len) {
     return collect_json(buf, len, 0);
 }
 
-uint64_t bhwinfo_win_live_json(uint8_t *buf, size_t len) {
+uint64_t bwinfo_win_live_json(uint8_t *buf, size_t len) {
     return collect_json(buf, len, 1);
 }
 
-uint64_t bhwinfo_win_enable_vt(void) {
+uint64_t bwinfo_win_enable_vt(void) {
     HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
     if (h == INVALID_HANDLE_VALUE || !h) return 0;
     DWORD mode = 0;
@@ -1795,7 +1795,7 @@ uint64_t bhwinfo_win_enable_vt(void) {
     return 0;
 }
 
-void bhwinfo_win_pause_if_standalone(void) {
+void bwinfo_win_pause_if_standalone(void) {
     HANDLE h_out = GetStdHandle(STD_OUTPUT_HANDLE);
     HANDLE h_in = GetStdHandle(STD_INPUT_HANDLE);
     if (h_out == INVALID_HANDLE_VALUE || h_in == INVALID_HANDLE_VALUE) return;
@@ -1815,7 +1815,7 @@ void bhwinfo_win_pause_if_standalone(void) {
     }
 }
 
-void bhwinfo_win_detach_console_if_standalone(void) {
+void bwinfo_win_detach_console_if_standalone(void) {
     DWORD pids[2] = {0, 0};
     DWORD count = GetConsoleProcessList(pids, 2);
     if (count == 1) {
@@ -1828,30 +1828,30 @@ void bhwinfo_win_detach_console_if_standalone(void) {
 #include <stddef.h>
 #include <stdint.h>
 
-uint64_t bhwinfo_win_firmware(uint8_t *buf, size_t len) {
+uint64_t bwinfo_win_firmware(uint8_t *buf, size_t len) {
     (void)buf;
     (void)len;
     return 0;
 }
 
-uint64_t bhwinfo_win_live_json(uint8_t *buf, size_t len) {
+uint64_t bwinfo_win_live_json(uint8_t *buf, size_t len) {
     (void)buf;
     (void)len;
     return 0;
 }
 
-uint64_t bhwinfo_win_probe_json(uint8_t *buf, size_t len) {
+uint64_t bwinfo_win_probe_json(uint8_t *buf, size_t len) {
     (void)buf;
     (void)len;
     return 0;
 }
 
-uint64_t bhwinfo_win_enable_vt(void) {
+uint64_t bwinfo_win_enable_vt(void) {
     return 1;
 }
 
-void bhwinfo_win_pause_if_standalone(void) {}
+void bwinfo_win_pause_if_standalone(void) {}
 
-void bhwinfo_win_detach_console_if_standalone(void) {}
+void bwinfo_win_detach_console_if_standalone(void) {}
 
 #endif

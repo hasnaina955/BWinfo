@@ -1,4 +1,4 @@
-namespace bhwinfo
+namespace bwinfo
 
 test "dashboard alert events count threshold crossings and reset with the current sample" {
     let report = empty_hw_report()

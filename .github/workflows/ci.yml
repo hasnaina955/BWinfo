@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - name: Checkout bhwinfo
+      - name: Checkout bwinfo
         uses: actions/checkout@v4
         with:
           path: src
@@ -51,7 +51,7 @@ jobs:
             pkg/abi pkg/color pkg/gpu pkg/motion pkg/verify pkg/ui
           mkdir -p "${RUNNER_TEMP}/ws"
           cp -r "${RUNNER_TEMP}/blood-pkgs/pkg" "${RUNNER_TEMP}/ws/pkg"
-          cp -r src "${RUNNER_TEMP}/ws/bhwinfo"
+          cp -r src "${RUNNER_TEMP}/ws/bwinfo"
           cat > "${RUNNER_TEMP}/ws/workspace.blood" <<'EOF'
           Workspace {
               members: [
@@ -66,7 +66,7 @@ jobs:
                   "pkg/ui/handoff",
                   "pkg/ui/render_plan",
                   "pkg/ui/tokens",
-                  "bhwinfo",
+                  "bwinfo",
               ]
           }
           EOF
@@ -75,15 +75,15 @@ jobs:
         working-directory: ${{ runner.temp }}/ws
         run: |
           set -euo pipefail
-          blood check bhwinfo
-          blood test bhwinfo
-          blood lint bhwinfo
-          blood build --release bhwinfo.main -o "${RUNNER_TEMP}/bhwinfo"
+          blood check bwinfo
+          blood test bwinfo
+          blood lint bwinfo
+          blood build --release bwinfo.main -o "${RUNNER_TEMP}/bwinfo"
 
       - name: Smoke-test Linux binary
         run: |
           set -euo pipefail
-          bin="${RUNNER_TEMP}/bhwinfo"
+          bin="${RUNNER_TEMP}/bwinfo"
           "${bin}" --version
           "${bin}" --help | head -n 5
           "${bin}" --short --no-color

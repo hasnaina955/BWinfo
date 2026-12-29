@@ -1,9 +1,9 @@
 #requires -Version 7.4
 <#
 .SYNOPSIS
-Expose one bhwinfo --publish file to authenticated local widgets.
+Expose one bwinfo --publish file to authenticated local widgets.
 .DESCRIPTION
-Set BHWINFO_TOKEN to 32 random bytes in hexadecimal. See docs/coverage.md.
+Set BWINFO_TOKEN to 32 random bytes in hexadecimal. See docs/coverage.md.
 Run interactively and press Ctrl+C to stop.
 #>
 [CmdletBinding()]
@@ -17,10 +17,10 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if ($env:BHWINFO_TOKEN -cnotmatch '\A[0-9A-Fa-f]{64}\z') {
-    throw 'Set BHWINFO_TOKEN to 32 random bytes encoded as 64 hexadecimal characters.'
+if ($env:BWINFO_TOKEN -cnotmatch '\A[0-9A-Fa-f]{64}\z') {
+    throw 'Set BWINFO_TOKEN to 32 random bytes encoded as 64 hexadecimal characters.'
 }
-$expectedAuthorization = "Bearer $env:BHWINFO_TOKEN"
+$expectedAuthorization = "Bearer $env:BWINFO_TOKEN"
 $snapshotPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Snapshot)
 if ($snapshotPath.StartsWith('\\')) { throw 'Use a local snapshot file.' }
 $utf8 = [Text.UTF8Encoding]::new($false, $true)

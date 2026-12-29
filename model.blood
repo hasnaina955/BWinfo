@@ -1,4 +1,4 @@
-namespace bhwinfo
+namespace bwinfo
 
 @derive(std.Json, Eq, Show)
 pub struct SysInfo {

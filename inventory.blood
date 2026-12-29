@@ -1,4 +1,4 @@
-namespace bhwinfo
+namespace bwinfo
 
 priv struct InventoryRow {
     group: str,

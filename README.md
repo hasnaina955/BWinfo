@@ -1,8 +1,8 @@
-# bhwinfo
+# BWinfo
 
-Inspect a machine, watch a workload, and compare hardware across upgrades. bhwinfo is a native [Blood](https://blood-lang.org/) application for Linux and Windows. Its CLI, dashboard, Linux probes, parsers, and tests use Blood. A C bridge calls Windows APIs, hosts the optional Win32 sensor panel, and connects to optional GPU libraries.
+Inspect a machine, watch a workload, and compare hardware across upgrades. BWinfo is a native [Blood](https://blood-lang.org/) application for Linux and Windows. Its CLI, dashboard, Linux probes, parsers, and tests use Blood. A C bridge calls Windows APIs, hosts the optional Win32 sensor panel, and connects to optional GPU libraries.
 
-![Native bhwinfo dashboard with data from a simulated workstation](docs/dashboard.png)
+![Native BWinfo dashboard with data from a simulated workstation](docs/dashboard.png)
 
 *The screenshot uses a simulated workstation. Actual sensor availability depends on your machine.*
 
@@ -10,15 +10,17 @@ Inspect a machine, watch a workload, and compare hardware across upgrades. bhwin
 
 ## Windows x64
 
-Download [bhwinfo.exe](https://github.com/hasnaina955/bhwinfo/releases/latest/download/bhwinfo.exe) or get the ZIP with the demo recording and PowerShell tools from [Releases](https://github.com/hasnaina955/bhwinfo/releases). The binary is unsigned. Check the download against `SHA256SUMS.txt` on the release page.
+Download [bwinfo.exe](https://github.com/hasnaina955/bhwinfo/releases/latest/download/bwinfo.exe) or get the ZIP with the demo recording and PowerShell tools from [Releases](https://github.com/hasnaina955/bhwinfo/releases). The binary is unsigned. Check the download against `SHA256SUMS.txt` on the release page.
 
-The portable `bhwinfo.exe` launches the dashboard on Windows 10 or 11 x64. Run it from an ordinary user account. It uses the Windows Direct3D 12 and DirectWrite libraries. If the graphics host cannot open, bhwinfo tries a Win32 sensor panel. Choose the panel directly on older GPUs or remote desktops.
+Formerly known as bhwinfo, BWinfo now ships as `bwinfo.exe` on Windows and `bwinfo` on Linux. Old NDJSON recordings still work.
+
+The portable `bwinfo.exe` launches the dashboard on Windows 10 or 11 x64. Run it from an ordinary user account. It uses the Windows Direct3D 12 and DirectWrite libraries. If the graphics host cannot open, BWinfo tries a Win32 sensor panel. Choose the panel directly on older GPUs or remote desktops.
 
 ```powershell
-.\bhwinfo.exe --panel
-.\bhwinfo.exe --tray
-.\bhwinfo.exe --overlay
-.\bhwinfo.exe --cli --json
+.\bwinfo.exe --panel
+.\bwinfo.exe --tray
+.\bwinfo.exe --overlay
+.\bwinfo.exe --cli --json
 ```
 
 The panel supports pausing, changing intervals, rescanning, resetting statistics, copying readings and switching to inventory. Minimizing the panel sends it to the notification area. Click the pulse icon to restore the panel or right-click to quit. The tooltip shows the latest readings. A threshold crossing requests a Windows notification, subject to desktop settings.
@@ -27,7 +29,7 @@ See [hardware coverage and testing](docs/coverage.md) for supported readings, fe
 
 ## Desktop
 
-Run `bhwinfo --ui` for the full dashboard or `bhwinfo --overlay` for the compact CPU, GPU, RAM, and temperature monitor. The compact view requests a floating window where supported by the desktop. Windows opens the dashboard by default. Use `--cli` to force terminal output.
+Run `bwinfo --ui` for the full dashboard or `bwinfo --overlay` for the compact CPU, GPU, RAM, and temperature monitor. The compact view requests a floating window where supported by the desktop. Windows opens the dashboard by default. Use `--cli` to force terminal output.
 
 | View | What to do |
 | --- | --- |
@@ -41,10 +43,10 @@ Run `bhwinfo --ui` for the full dashboard or `bhwinfo --overlay` for the compact
 Press **1–6** to change views, **Space** to pause or resume, **I** to cycle between 0.5, 1, 1.5, 3, and 5 seconds, **R** to rescan hardware, and **T** to toggle the theme. Statistics and pins belong to the current session. Use **Reset** to start a fresh measurement window.
 
 ```sh
-bhwinfo --ui --light --tab 1
-bhwinfo --screenshot overview.png
-bhwinfo --tab 5 --screenshot alerts.png
-bhwinfo --overlay --screenshot monitor.png
+bwinfo --ui --light --tab 1
+bwinfo --screenshot overview.png
+bwinfo --tab 5 --screenshot alerts.png
+bwinfo --overlay --screenshot monitor.png
 ```
 
 CLI tab numbers run from 0 to 5 in the order shown above. Screenshots use an offscreen surface. Linux screenshots of the overview, overlay, sensors, and alerts collect a short burst of samples for history and statistics.
@@ -52,13 +54,13 @@ CLI tab numbers run from 0 to 5 in the order shown above. Screenshots use an off
 ## CLI
 
 ```sh
-bhwinfo --short
-bhwinfo --cpu --mem --no-color
-bhwinfo --root /path/to/linux-snapshot --sensors
-bhwinfo --json > baseline.json
-bhwinfo --diff baseline.json
-bhwinfo --html > hardware.html
-bhwinfo --xml > hardware.xml
+bwinfo --short
+bwinfo --cpu --mem --no-color
+bwinfo --root /path/to/linux-snapshot --sensors
+bwinfo --json > baseline.json
+bwinfo --diff baseline.json
+bwinfo --html > hardware.html
+bwinfo --xml > hardware.xml
 ```
 
 `--json` and `--xml` include all nine sections. The standalone HTML report supports search. Inventory comparisons skip changing measurements such as load, usage, and transfer counters. Use `--root` with a directory containing a captured Linux filesystem tree, including `proc/`, `sys/`, and `etc/`.
@@ -66,10 +68,10 @@ bhwinfo --xml > hardware.xml
 ### Watch and export
 
 ```sh
-bhwinfo --watch 500 --count 120 --csv > session.csv
-bhwinfo --watch 1000 --ndjson --alert-temp 85 --alert-memory 90 > timeline.ndjson
-bhwinfo --watch 1000 --sensors --above gpu-power=250 --below hwmon-fan@hwmon0/fan1=600
-bhwinfo --watch 1000 --mem --publish current.json
+bwinfo --watch 500 --count 120 --csv > session.csv
+bwinfo --watch 1000 --ndjson --alert-temp 85 --alert-memory 90 > timeline.ndjson
+bwinfo --watch 1000 --sensors --above gpu-power=250 --below hwmon-fan@hwmon0/fan1=600
+bwinfo --watch 1000 --mem --publish current.json
 ```
 
 - `--watch` takes milliseconds, from 100 through 86400000. Stop with Ctrl+C or supply a positive `--count`. Setting only a count uses a one-second interval. Linux CPU usage and transfer rates start after two counter samples.
@@ -83,9 +85,9 @@ bhwinfo --watch 1000 --mem --publish current.json
 Capture a workload and review it later, including on a different machine.
 
 ```sh
-bhwinfo --watch 500 --count 120 --ndjson > session.ndjson
-bhwinfo --replay session.ndjson
-bhwinfo --replay session.ndjson --tab 5 --screenshot peaks.png
+bwinfo --watch 500 --count 120 --ndjson > session.ndjson
+bwinfo --replay session.ndjson
+bwinfo --replay session.ndjson --tab 5 --screenshot peaks.png
 ```
 
 Replay advances one sample per selected interval. Use **Space** to pause, **N** to advance one sample, and **R** to rewind and reset statistics. Playback stops on the last sample. Press Play to start again. Replay recalculates dashboard alerts with the current UI limits. The original CLI alerts remain in the NDJSON. A replay screenshot summarizes the entire recording at its last sample.
@@ -102,7 +104,7 @@ Readings depend on drivers, permissions, and virtualization. A VM or WSL guest m
 
 ## Building & Testing
 
-`package.blood` declares `ui` and `ui.tokens` as workspace dependencies (not fetched from a registry), so build inside a Blood workspace that includes `anomalyco/blood`'s UI packages alongside `bhwinfo/`.
+`package.blood` declares `ui` and `ui.tokens` as workspace dependencies (not fetched from a registry), so build inside a Blood workspace that includes `anomalyco/blood`'s UI packages alongside `bwinfo/`.
 
 ### Linux / WSL2 (Blood v0.0.26)
 
@@ -112,11 +114,11 @@ git clone --depth=1 --filter=blob:none --sparse --branch v0.0.26 \
 git -C /tmp/blood-pkgs sparse-checkout set \
   pkg/abi pkg/color pkg/gpu pkg/motion pkg/verify pkg/ui
 
-mkdir -p /tmp/bhwinfo-ws
-cp -r /tmp/blood-pkgs/pkg /tmp/bhwinfo-ws/pkg
-cp -r . /tmp/bhwinfo-ws/bhwinfo
+mkdir -p /tmp/bwinfo-ws
+cp -r /tmp/blood-pkgs/pkg /tmp/bwinfo-ws/pkg
+cp -r . /tmp/bwinfo-ws/bwinfo
 
-cat > /tmp/bhwinfo-ws/workspace.blood <<'EOF'
+cat > /tmp/bwinfo-ws/workspace.blood <<'EOF'
 Workspace {
     members: [
         "pkg/abi",
@@ -130,17 +132,17 @@ Workspace {
         "pkg/ui/handoff",
         "pkg/ui/render_plan",
         "pkg/ui/tokens",
-        "bhwinfo",
+        "bwinfo",
     ]
 }
 EOF
 
-cd /tmp/bhwinfo-ws
-blood check bhwinfo
-blood test bhwinfo
-blood lint bhwinfo
+cd /tmp/bwinfo-ws
+blood check bwinfo
+blood test bwinfo
+blood lint bwinfo
 mkdir -p bin
-blood build bhwinfo.main -o ./bin/bhwinfo
+blood build bwinfo.main -o ./bin/bwinfo
 ```
 
 On Blood `v0.0.23`, only `pkg/abi` and `pkg/ui` (plus `pkg/ui/{authority,doc,handoff,render_plan,tokens}`) are required in `workspace.blood`.
@@ -153,10 +155,10 @@ Prepare the same Blood v0.0.26 workspace as above. On Debian 13 install Clang 19
 
 ```sh
 sudo apt-get install clang-19 lld-19 mingw-w64-x86-64-dev gcc-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
-blood check bhwinfo
-blood test bhwinfo
-blood lint bhwinfo
-./bhwinfo/tools/build-windows.sh ./bin/bhwinfo.exe
+blood check bwinfo
+blood test bwinfo
+blood lint bwinfo
+./bwinfo/tools/build-windows.sh ./bin/bwinfo.exe
 ```
 
 The script emits Windows MSVC-targeted LLVM IR, compiles the Blood UI host, application bridge and resources, and links a PE32+ console application with a desktop entry path. Windows charging, storage and GPU capabilities depend on driver support. Override `LLVM_BIN`, `MINGW_SYSROOT` and `MINGW_GCC_LIB` for locally extracted toolchains. The output is unsigned. From an extracted Windows ZIP, use `pwsh -NoProfile -File .\tools\smoke-windows.ps1 -Panel` to check the CLI and sensor panel. Omit `-Panel` for CLI-only checks.

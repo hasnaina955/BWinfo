@@ -1,4 +1,4 @@
-namespace bhwinfo
+namespace bwinfo
 
 /// Format integer kernel readings without accepting unavailable or malformed inputs.
 priv fn measured_value(raw: str, units_per_one: u64, unit: str) -> str {

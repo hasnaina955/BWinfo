@@ -1,8 +1,8 @@
 # Hardware coverage and measurement
 
-The table compares bhwinfo’s source with the features REALiX documents for HWiNFO64 8.70, released December 22, 2026. Individual readings depend on hardware, firmware, permissions and drivers. [HWiNFO version history](https://www.hwinfo.com/version-history/) · [Product features](https://www.hwinfo.com/about-software/) · [Edition limits](https://www.hwinfo.com/licenses/)
+The table compares bwinfo’s source with the features REALiX documents for HWiNFO64 8.70, released December 22, 2026. Individual readings depend on hardware, firmware, permissions and drivers. [HWiNFO version history](https://www.hwinfo.com/version-history/) · [Product features](https://www.hwinfo.com/about-software/) · [Edition limits](https://www.hwinfo.com/licenses/)
 
-| Area | bhwinfo | HWiNFO64 |
+| Area | bwinfo | HWiNFO64 |
 | --- | --- | --- |
 | Platforms | Native Linux and Windows probes. The CLI also reads captured Linux filesystem trees. | Windows x64. The portable package also contains separate x86 and ARM64 programs. |
 | Identification | CPU topology and features, firmware, memory modules, drives, network, PCI, USB, graphics and displays. | Extensive device hierarchy, including vendor-specific CPU, chipset, GPU and memory details. |
@@ -20,21 +20,21 @@ The optional [snapshot server](../tools/serve-snapshot.ps1) reads a single JSON 
 On Windows, start the publisher in one terminal and leave it running.
 
 ```powershell
-bhwinfo.exe --watch 1000 --mem --publish "$env:LOCALAPPDATA\bhwinfo-widget.json" | Out-Null
+bwinfo.exe --watch 1000 --mem --publish "$env:LOCALAPPDATA\bwinfo-widget.json" | Out-Null
 ```
 
 In a second PowerShell 7.4+ terminal at the repository root, create a fresh session token and start the server in its own window. Wait for the listening message before querying it.
 
 ```powershell
-$env:BHWINFO_TOKEN = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-$snapshot = Join-Path $env:LOCALAPPDATA 'bhwinfo-widget.json'
+$env:BWINFO_TOKEN = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$snapshot = Join-Path $env:LOCALAPPDATA 'bwinfo-widget.json'
 Start-Process pwsh -ArgumentList "-NoProfile -File .\tools\serve-snapshot.ps1 -Snapshot `"$snapshot`""
-$auth = @{ Authorization = "Bearer $env:BHWINFO_TOKEN" }
+$auth = @{ Authorization = "Bearer $env:BWINFO_TOKEN" }
 Invoke-RestMethod -Uri 'http://127.0.0.1:17851/health' -Headers $auth
 Invoke-RestMethod -Uri 'http://127.0.0.1:17851/sensors' -Headers $auth
 ```
 
-Only trusted local clients should inherit the token. Send it in the authorization header on every request. Keep it out of URLs, files and shell history. Close the server and publisher with **Ctrl+C** in their respective terminals, then clear the session variable with `Remove-Item Env:BHWINFO_TOKEN` and remove the snapshot when finished.
+Only trusted local clients should inherit the token. Send it in the authorization header on every request. Keep it out of URLs, files and shell history. Close the server and publisher with **Ctrl+C** in their respective terminals, then clear the session variable with `Remove-Item Env:BWINFO_TOKEN` and remove the snapshot when finished.
 
 | HTTP/1.1 GET | Response |
 | --- | --- |
@@ -50,27 +50,27 @@ Use one physical Windows x64 system with a fixed power plan, display layout and 
 
 ### GUI resource use
 
-1. Launch one monitor at a time. Use HWiNFO64 in Sensors-only mode or `bhwinfo.exe --ui --tab 1`. Select a 1,000 ms polling period in each app. Press **I** in bhwinfo to cycle periods. Match enabled sensor groups as closely as possible, keep the window visible at the same size and turn off logging and overlays.
+1. Launch one monitor at a time. Use HWiNFO64 in Sensors-only mode or `bwinfo.exe --ui --tab 1`. Select a 1,000 ms polling period in each app. Press **I** in bwinfo to cycle periods. Match enabled sensor groups as closely as possible, keep the window visible at the same size and turn off logging and overlays.
 2. Open PowerShell 5.1 or newer with permission to read the target process. From the repository root, run the corresponding command below while that application is open. The harness observes the target and records the supplied interval. It does not change app settings. Use `-ProcessId` to select a particular instance.
 3. Repeat at least three times per app, alternating the order. Save each trial under a distinct filename. Report medians across runs separately for idle and loaded workloads. Describe any differences in monitored hardware.
 
 ```powershell
 .\tools\compare-windows.ps1 -Application HWiNFO64 -ConfiguredMs 1000 | Set-Content -Encoding UTF8 hwinfo-1.json
-.\tools\compare-windows.ps1 -Application bhwinfo -ConfiguredMs 1000 | Set-Content -Encoding UTF8 bhwinfo-1.json
+.\tools\compare-windows.ps1 -Application bwinfo -ConfiguredMs 1000 | Set-Content -Encoding UTF8 bwinfo-1.json
 ```
 
 The defaults allow 15 seconds of warm-up and 60 seconds of observation. Process counters include cumulative CPU seconds, mean CPU use relative to one logical processor (100% means one busy thread), resident working set and private committed bytes. Memory summaries use the median, nearest-rank 95th percentile and maximum of roughly one-second observations. Driver work, GPU cost, child processes and transient peaks between samples can escape these counters.
 
 ### Sensor log cadence
 
-Manually start CSV sensor logging in HWiNFO64. In a separate trial, run `bhwinfo.exe --watch 1000 --count 121 --csv` with output redirected to `bhwinfo.csv`. Match the sensor and logging intervals, workload and duration. The harness accepts comma- or semicolon-delimited HWiNFO logs with date and 24-hour time first. For alternate dates, pass a .NET pattern such as `-DateFormat 'M/d/yyyy'`. Use original logs with fractional seconds.
+Manually start CSV sensor logging in HWiNFO64. In a separate trial, run `bwinfo.exe --watch 1000 --count 121 --csv` with output redirected to `bwinfo.csv`. Match the sensor and logging intervals, workload and duration. The harness accepts comma- or semicolon-delimited HWiNFO logs with date and 24-hour time first. For alternate dates, pass a .NET pattern such as `-DateFormat 'M/d/yyyy'`. Use original logs with fractional seconds.
 
 ```powershell
 .\tools\compare-windows.ps1 -Application HWiNFO64 -ConfiguredMs 1000 -SensorLog hwinfo.csv
-.\tools\compare-windows.ps1 -Application bhwinfo -ConfiguredMs 1000 -SensorLog bhwinfo.csv
+.\tools\compare-windows.ps1 -Application bwinfo -ConfiguredMs 1000 -SensorLog bwinfo.csv
 ```
 
-The script groups bhwinfo’s metric rows by sample, then reports intervals between logged timestamps and counts gaps longer than 1.5 times the target period. Clock adjustments, log buffering, per-device polling and different sensor counts can affect interpretation. These measurements describe logging regularity. UI redraw latency, actual sensor update frequency and scan duration require separate instrumentation.
+The script groups bwinfo’s metric rows by sample, then reports intervals between logged timestamps and counts gaps longer than 1.5 times the target period. Clock adjustments, log buffering, per-device polling and different sensor counts can affect interpretation. These measurements describe logging regularity. UI redraw latency, actual sensor update frequency and scan duration require separate instrumentation.
 
 ### Review the trials offline
 
