@@ -1,9 +1,12 @@
 namespace bhwinfo
 
-priv const HISTORY_CAP: u64 = 24u64
-priv const RAIL_W: f32 = 216.0
-priv const CHART_H: f32 = 96.0
-priv const BAR_GAP: f32 = 4.0
+priv const HISTORY_CAP: u64 = 28u64
+priv const RAIL_W: f32 = 224.0
+priv const CHART_H: f32 = 156.0
+priv const GAUGE_SZ: f32 = 58.0
+priv const GAUGE_A0: f32 = 2.3561945
+priv const GAUGE_A1: f32 = 7.0685835
+priv const TAU: f32 = 6.2831855
 
 @derive(Copy, Eq)
 pub enum UiTab {
@@ -31,6 +34,13 @@ pub struct UiOptions {
     start_light: bool,
 }
 
+@derive(Copy)
+pub struct SensorStat {
+    min_v: f32,
+    max_v: f32,
+    count: u64,
+}
+
 pub struct UiState {
     report: HwReport,
     tab: u64 = 0u64,
@@ -40,12 +50,12 @@ pub struct UiState {
     refresh_count: u64 = 1u64,
     cpu_hist: Vec<f32>,
     gpu_hist: Vec<f32>,
+    mem_hist: Vec<f32>,
+    sensor_stats: Map<str, SensorStat>,
 }
 
-/// Carbon-neutral Blood design palette (`blood-lang.org` aesthetic).
-/// Dark: near-black `#0A0A0A` ground, hairline graphite steps, `#DC1F3A` crimson accent.
-/// Light: archival paper `#F6F5F2` ground, crisp white cards, `#B8162E` accessible crimson.
-@derive(Copy)
+/// Carbon-neutral Blood design palette (`blood-lang.org` instrument aesthetic).
+/// Passed by borrow (not `Copy`) so the 368-byte struct is never duplicated implicitly.
 priv struct Pal {
     bg: ui.Color,
     rail: ui.Color,
@@ -72,11 +82,28 @@ priv struct Pal {
     on_crimson: ui.Color,
 }
 
+priv struct HeroSpec {
+    label: str,
+    value: str,
+    center_tag: str,
+    sub: str,
+    delta: str,
+    ratio: f32,
+    value_color: ui.Color,
+    accent_color: ui.Color,
+    delta_color: ui.Color,
+    show_gauge: bool,
+}
+
 priv fn hex(rgb: u32, a: f32) -> ui.Color {
     let r = ((rgb >> 16u32) & 0xFFu32).to_f32() / 255.0
     let g = ((rgb >> 8u32) & 0xFFu32).to_f32() / 255.0
     let b = (rgb & 0xFFu32).to_f32() / 255.0
     ui.Color { r, g, b, a }
+}
+
+priv fn with_alpha(c: ui.Color, a: f32) -> ui.Color {
+    ui.Color { r: c.r, g: c.g, b: c.b, a }
 }
 
 priv fn blood_pal(light: bool) -> Pal {
@@ -87,11 +114,11 @@ priv fn blood_pal(light: bool) -> Pal {
             surface: hex(0xFFFFFFu32, 1.0),
             elevated: hex(0xFFFFFFu32, 1.0),
             hover: hex(0xE8E6E0u32, 1.0),
-            hair: hex(0xDFDDD7u32, 1.0),
-            hair_hi: hex(0xC7C4BCu32, 1.0),
+            hair: hex(0xDEDBD4u32, 1.0),
+            hair_hi: hex(0xC5C1B8u32, 1.0),
             text: hex(0x111113u32, 1.0),
             muted: hex(0x52525Bu32, 1.0),
-            dim: hex(0x787880u32, 1.0),
+            dim: hex(0x76767Eu32, 1.0),
             crimson: hex(0xB8162Eu32, 1.0),
             crimson_soft: hex(0xB8162Eu32, 0.10),
             ok: hex(0x15803Du32, 1.0),
@@ -102,22 +129,22 @@ priv fn blood_pal(light: bool) -> Pal {
             link_soft: hex(0x1D4ED8u32, 0.10),
             neutral_soft: hex(0x111113u32, 0.06),
             track: hex(0xE4E2DCu32, 1.0),
-            chart_primary: hex(0x27272Au32, 0.78),
-            chart_secondary: hex(0xB8162Eu32, 0.90),
+            chart_primary: hex(0x27272Au32, 0.85),
+            chart_secondary: hex(0xB8162Eu32, 0.95),
             on_crimson: hex(0xFFFFFFu32, 1.0),
         }
     } else {
         Pal {
             bg: hex(0x0A0A0Au32, 1.0),
-            rail: hex(0x0E0E0Fu32, 1.0),
-            surface: hex(0x121214u32, 1.0),
-            elevated: hex(0x17171Au32, 1.0),
-            hover: hex(0x1E1E22u32, 1.0),
-            hair: hex(0x242428u32, 1.0),
-            hair_hi: hex(0x34343Au32, 1.0),
+            rail: hex(0x0E0E10u32, 1.0),
+            surface: hex(0x111113u32, 1.0),
+            elevated: hex(0x161619u32, 1.0),
+            hover: hex(0x1D1D22u32, 1.0),
+            hair: hex(0x232328u32, 1.0),
+            hair_hi: hex(0x35353Cu32, 1.0),
             text: hex(0xF2F2F0u32, 1.0),
-            muted: hex(0x9A9AA0u32, 1.0),
-            dim: hex(0x63636Au32, 1.0),
+            muted: hex(0x9A9AA2u32, 1.0),
+            dim: hex(0x63636Bu32, 1.0),
             crimson: hex(0xDC1F3Au32, 1.0),
             crimson_soft: hex(0xDC1F3Au32, 0.15),
             ok: hex(0x34C77Bu32, 1.0),
@@ -127,9 +154,9 @@ priv fn blood_pal(light: bool) -> Pal {
             link: hex(0x73A1FFu32, 1.0),
             link_soft: hex(0x73A1FFu32, 0.13),
             neutral_soft: hex(0xFFFFFFu32, 0.06),
-            track: hex(0x222226u32, 1.0),
-            chart_primary: hex(0xE4E4E0u32, 0.72),
-            chart_secondary: hex(0xDC1F3Au32, 0.92),
+            track: hex(0x202025u32, 1.0),
+            chart_primary: hex(0xE8E8E4u32, 0.85),
+            chart_secondary: hex(0xDC1F3Au32, 0.96),
             on_crimson: hex(0xFFFFFFu32, 1.0),
         }
     }
@@ -139,7 +166,7 @@ priv fn active_theme(light: bool) -> ui.tokens.Theme {
     if light { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }
 }
 
-/// Parse leading floating value from a sensor string like "45.0 °C" or "36%" or "1.4 / 4.0 GiB".
+/// Parse leading floating value from a sensor string like "45.0 °C", "36%", or "1.4 / 4.0 GiB".
 priv fn parse_leading_f32(s: str) -> f32 {
     let t = s.trim()
     let b = std.bytes.Bytes.new()
@@ -191,7 +218,7 @@ priv fn find_sensor_value(sensors: Vec<SensorInfo>, kind: str, label_substr: str
     ""
 }
 
-/// Extract normalized `[0, 1]` telemetry samples for the rolling signal chart.
+/// Extract normalized `[0, 1]` telemetry samples for the oscilloscope traces.
 priv fn cpu_sample_ratio(r: HwReport) -> f32 {
     let load_str = find_sensor_value(r.sensors, "cpu-load", "")
     if !load_str.is_empty() {
@@ -217,7 +244,15 @@ priv fn gpu_sample_ratio(r: HwReport) -> f32 {
     0.0
 }
 
-priv fn push_history(mut hist: Vec<f32>, sample: f32) {
+priv fn mem_sample_ratio(r: HwReport) -> f32 {
+    if r.memory.total_kb > 0 {
+        ui.clamp01(r.memory.used_kb.to_f32() / r.memory.total_kb.to_f32())
+    } else {
+        0.0
+    }
+}
+
+pub fn push_history(mut hist: Vec<f32>, sample: f32) {
     let v = ui.clamp01(sample)
     if hist.len() >= HISTORY_CAP {
         let next: Vec<f32> = []
@@ -229,6 +264,81 @@ priv fn push_history(mut hist: Vec<f32>, sample: f32) {
         hist = next
     } else {
         hist.push(v)
+    }
+}
+
+pub fn series_avg(hist: Vec<f32>) -> f32 {
+    if hist.is_empty() {
+        return 0.0
+    }
+    let sum: f32 = 0.0
+    for x in hist {
+        sum += x
+    }
+    sum / hist.len().to_f32()
+}
+
+pub fn series_max(hist: Vec<f32>) -> f32 {
+    let best: f32 = 0.0
+    for x in hist {
+        if x > best { best = x }
+    }
+    best
+}
+
+pub fn series_delta(hist: Vec<f32>) -> f32 {
+    if hist.len() < 2u64 {
+        return 0.0
+    }
+    hist[hist.len() - 1u64] - hist[hist.len() - 2u64]
+}
+
+priv fn fmt_delta_pct(d: f32) -> str {
+    let tenths = ((d * 1000.0).abs() + 0.5).to_i64()
+    if tenths == 0 {
+        return "0.0%"
+    }
+    let whole = tenths / 10
+    let frac = tenths % 10
+    let sign = if d > 0.0 { "+" } else { "-" }
+    "${sign}${whole}.${frac}%"
+}
+
+priv fn fmt_pct_ratio(r: f32) -> str {
+    let tenths = (ui.clamp01(r) * 1000.0 + 0.5).to_i64()
+    let whole = tenths / 10
+    let frac = tenths % 10
+    "${whole}.${frac}%"
+}
+
+priv fn fmt_whole_pct(r: f32) -> str {
+    let pct = (ui.clamp01(r) * 100.0 + 0.5).to_i64()
+    "${pct}%"
+}
+
+priv fn fmt_one_dec(x: f32) -> str {
+    let neg = x < 0.0
+    let tenths = (x.abs() * 10.0 + 0.5).to_i64()
+    let whole = tenths / 10
+    let frac = tenths % 10
+    let sign = if neg && tenths > 0 { "-" } else { "" }
+    "${sign}${whole}.${frac}"
+}
+
+pub fn update_sensor_stats(mut stats: Map<str, SensorStat>, sensors: Vec<SensorInfo>) {
+    for sn in sensors {
+        let key = "${sn.name}:${sn.kind}"
+        let v = parse_leading_f32(sn.value)
+        match stats.get_view(key) {
+            .Some(prev) => {
+                let lo = if v < prev.min_v { v } else { prev.min_v }
+                let hi = if v > prev.max_v { v } else { prev.max_v }
+                stats.insert(key, SensorStat { min_v: lo, max_v: hi, count: prev.count + 1u64 })
+            }
+            .None => {
+                stats.insert(key, SensorStat { min_v: v, max_v: v, count: 1u64 })
+            }
+        }
     }
 }
 
@@ -260,7 +370,7 @@ priv fn sensor_bar_ratio(kind: str, val: str) -> f32 {
     }
 }
 
-priv fn sensor_matches_filter(kind: str, filter: u64) -> bool {
+pub fn sensor_matches_filter(kind: str, filter: u64) -> bool {
     if filter == 0u64 { return true }
     if filter == 1u64 { return kind.contains("temp") || kind == "thermal" }
     if filter == 2u64 { return kind.contains("load") || kind.contains("vram") || kind.contains("usage") }
@@ -269,7 +379,7 @@ priv fn sensor_matches_filter(kind: str, filter: u64) -> bool {
 }
 
 /// Shorten verbose Linux `/proc/version` strings for compact display while keeping Windows builds verbatim.
-priv fn compact_kernel(k: str) -> str {
+pub fn compact_kernel(k: str) -> str {
     let trimmed = k.trim()
     if trimmed.starts_with("Linux version ") {
         let rest = (try trimmed.strip_prefix("Linux version ")).ok() ?? trimmed
@@ -282,20 +392,13 @@ priv fn compact_kernel(k: str) -> str {
     trimmed
 }
 
-priv fn fmt_pct_ratio(r: f32) -> str {
-    let tenths = (ui.clamp01(r) * 1000.0 + 0.5).to_i64()
-    let whole = tenths / 10
-    let frac = tenths % 10
-    "${whole}.${frac}%"
-}
-
 priv fn panel_style<Msg>(mut v: ui.View<Msg>, p: Pal, elevated: bool, pad: f32) -> ui.StyleId {
     let bg = if elevated { p.elevated } else { p.surface }
     v.style(
         ui.Style.plain()
             .with_bg(bg)
             .with_border(1.0, p.hair)
-            .with_radius(8.0)
+            .with_radius(10.0)
             .with_corners(.Rounded)
             .with_pad_all(pad)
     )
@@ -315,6 +418,21 @@ priv fn stamp<Msg>(mut v: ui.View<Msg>, key: str, label: str, fg: ui.Color, bg: 
     v.text(key, label, st)
 }
 
+/// Micro keyboard keycap badge (`1`, `2`, `3`, `4`, `R`, `A`, `T`).
+priv fn keycap<Msg>(mut v: ui.View<Msg>, key: str, label: str, p: Pal) {
+    let st = v.style(
+        ui.Style.plain()
+            .with_bg(p.surface)
+            .with_border(1.0, p.hair_hi)
+            .with_color(p.dim)
+            .with_radius(4.0)
+            .with_corners(.Rounded)
+            .with_pad_xy(5.0, 1.0)
+            .with_font(ui.Font.sized(10.0, ui.FACE_MONO))
+    )
+    v.text(key, label, st)
+}
+
 priv fn dot<Msg>(mut v: ui.View<Msg>, key: str, color: ui.Color, size: f32) {
     let st = v.style(ui.Style.plain().with_bg(color).with_radius(size / 2.0).with_corners(.Rounded))
     v.rect(key, ui.Box { w: .Fixed(size), h: .Fixed(size), style: st })
@@ -328,19 +446,6 @@ priv fn hairline_h<Msg>(mut v: ui.View<Msg>, key: str, p: Pal) {
 priv fn hairline_v<Msg>(mut v: ui.View<Msg>, key: str, p: Pal, h: f32) {
     let st = v.style(ui.Style.plain().with_bg(p.hair))
     v.rect(key, ui.Box { w: .Fixed(1.0), h: .Fixed(h), style: st })
-}
-
-/// Thin 3px flat progress track with sharp-rounded ends (no glow, no gradient).
-priv fn meter_bar<Msg>(mut v: ui.View<Msg>, key: str, ratio: f32, fill_color: ui.Color, p: Pal, h: f32) {
-    let clamped = ui.clamp01(ratio)
-    let track_st = v.style(ui.Style.plain().with_bg(p.track).with_radius(h / 2.0).with_corners(.Rounded))
-    let pct_w: f32 = clamped * 100.0
-    v.row(key, ui.Box { w: .Fill, h: .Fixed(h), style: track_st, align: .Center }) { mut v =>
-        if pct_w > 0.5 {
-            let fill_st = v.style(ui.Style.plain().with_bg(fill_color).with_radius(h / 2.0).with_corners(.Rounded))
-            v.rect("fill", ui.Box { w: .Fixed(pct_w), h: .Fixed(h), style: fill_st })
-        }
-    }
 }
 
 priv fn meter_bar_wide<Msg>(mut v: ui.View<Msg>, key: str, ratio: f32, fill_color: ui.Color, p: Pal, width: f32, h: f32) {
@@ -364,32 +469,198 @@ priv fn ledger_row<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, p
     }
 }
 
-priv fn rail_nav_item(mut v: ui.View<UiMsg>, key: str, label: str, count: str, active: bool, tab_ix: u64, p: Pal) {
-    let bg = if active { p.elevated } else { ui.Color.clear() }
-    let fg = if active { p.text } else { p.muted }
-    let cnt_fg = if active { p.crimson } else { p.dim }
+/// GPU-drawn 270-degree radial arc gauge with calibration ticks.
+priv fn draw_arc_gauge<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    ratio: f32,
+    center_tag: str,
+    accent: ui.Color,
+    p: Pal,
+) {
+    let clamped = ui.clamp01(ratio)
+    let track_col = p.track
+    let tick_col = p.hair_hi
+    let tag_st = v.style(ui.Style.plain().with_font(ui.Font.sized(10.5, ui.FACE_MONO)).with_color(p.text))
+    v.stack(key, ui.Box { w: .Fixed(GAUGE_SZ), h: .Fixed(GAUGE_SZ), align: .Center, justify: .Center }) { mut v =>
+        v.canvas("dial", ui.Size { w: GAUGE_SZ, h: GAUGE_SZ }) { mut c, _ =>
+            let cx = GAUGE_SZ / 2.0
+            let cy = GAUGE_SZ / 2.0
+            let center = ui.canvas.Pt.new(cx, cy)
+            let r_arc: f32 = 21.5
+            let track_st = ui.canvas.StrokeStyle { width: 3.5, ink: track_col, caps: ui.CAP_ROUND }
+            let val_st = ui.canvas.StrokeStyle { width: 3.5, ink: accent, caps: ui.CAP_ROUND }
+            let tick_st = ui.canvas.StrokeStyle { width: 1.0, ink: tick_col, caps: ui.CAP_ROUND }
+
+            // 5 outer calibration ticks at 0%, 25%, 50%, 75%, 100%
+            for ti in 0u64..5u64 {
+                let frac = ti.to_f32() / 4.0
+                let ang = GAUGE_A0 + (GAUGE_A1 - GAUGE_A0) * frac
+                let (sa, ca) = std.f32.sin_cos(ang)
+                let p0 = ui.canvas.Pt.new(cx + ca * 26.0, cy + sa * 26.0)
+                let p1 = ui.canvas.Pt.new(cx + ca * 28.2, cy + sa * 28.2)
+                ui.canvas.Ctx.line(mut c, p0, p1, tick_st)
+            }
+
+            // Track ring + active level sweep
+            ui.canvas.Ctx.ring(mut c, center, r_arc, GAUGE_A0, GAUGE_A1, 1.0, track_st)
+            if clamped > 0.005 {
+                ui.canvas.Ctx.ring(mut c, center, r_arc, GAUGE_A0, GAUGE_A1, clamped, val_st)
+            }
+        }
+        v.text("tag", center_tag, tag_st)
+    }
+}
+
+/// GPU-drawn oscilloscope dual-trace waveform with dashed grid, Gouraud area fills, and live beacon dot.
+priv fn paint_waveform(
+    mut c: ui.canvas.Ctx,
+    w: f32,
+    h: f32,
+    cpu_hist: Vec<f32>,
+    gpu_hist: Vec<f32>,
+    primary: ui.Color,
+    secondary: ui.Color,
+    grid_col: ui.Color,
+    live: bool,
+) {
+    let pad_t: f32 = 8.0
+    let pad_b: f32 = 6.0
+    let plot_h = h - pad_t - pad_b
+    let base_y = pad_t + plot_h
+
+    // Horizontal dashed reference rules (100%, 75%, 50%, 25%, 0%)
+    let dash_st = ui.canvas.StrokeStyle {
+        width: 1.0,
+        ink: with_alpha(grid_col, 0.72),
+        dash_period: 6.0,
+        dash_duty: 0.45,
+        caps: ui.CAP_DASH,
+    }
+    let solid_base = ui.canvas.StrokeStyle { width: 1.0, ink: grid_col }
+    for gi in 0u64..4u64 {
+        let y = pad_t + plot_h * (gi.to_f32() / 4.0)
+        ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(w, y), dash_st)
+    }
+    ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(0.0, base_y), ui.canvas.Pt.new(w, base_y), solid_base)
+
+    // Faint vertical time markers
+    let v_st = ui.canvas.StrokeStyle { width: 1.0, ink: with_alpha(grid_col, 0.45) }
+    for vi in 1u64..4u64 {
+        let x = w * (vi.to_f32() / 4.0)
+        ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(x, pad_t), ui.canvas.Pt.new(x, base_y), v_st)
+    }
+
+    let n_cap = HISTORY_CAP
+    let step_x = if n_cap > 1u64 { w / (n_cap - 1u64).to_f32() } else { w }
+    let offset = if cpu_hist.len() < n_cap { n_cap - cpu_hist.len() } else { 0u64 }
+
+    // Primary area fill + line trace
+    let p_top = with_alpha(primary, 0.16)
+    let p_bot = with_alpha(primary, 0.0)
+    let p_line = ui.canvas.StrokeStyle { width: 1.75, ink: primary, caps: ui.CAP_ROUND }
+    if cpu_hist.len() >= 2u64 {
+        for i in 1u64..cpu_hist.len() {
+            let x0 = (offset + i - 1u64).to_f32() * step_x
+            let x1 = (offset + i).to_f32() * step_x
+            let y0 = base_y - ui.clamp01(cpu_hist[i - 1u64]) * plot_h
+            let y1 = base_y - ui.clamp01(cpu_hist[i]) * plot_h
+            let tl = ui.canvas.Pt.new(x0, y0)
+            let tr = ui.canvas.Pt.new(x1, y1)
+            let bl = ui.canvas.Pt.new(x0, base_y)
+            let br = ui.canvas.Pt.new(x1, base_y)
+            ui.canvas.Ctx.tri(mut c, tl, tr, br, p_top, p_top, p_bot, 0u32)
+            ui.canvas.Ctx.tri(mut c, tl, br, bl, p_top, p_bot, p_bot, 0u32)
+            ui.canvas.Ctx.line(mut c, tl, tr, p_line)
+        }
+    }
+
+    // Secondary crimson area fill + line trace
+    let s_top = with_alpha(secondary, 0.22)
+    let s_bot = with_alpha(secondary, 0.0)
+    let s_line = ui.canvas.StrokeStyle { width: 2.0, ink: secondary, caps: ui.CAP_ROUND }
+    let g_off = if gpu_hist.len() < n_cap { n_cap - gpu_hist.len() } else { 0u64 }
+    if gpu_hist.len() >= 2u64 {
+        for i in 1u64..gpu_hist.len() {
+            let x0 = (g_off + i - 1u64).to_f32() * step_x
+            let x1 = (g_off + i).to_f32() * step_x
+            let y0 = base_y - ui.clamp01(gpu_hist[i - 1u64]) * plot_h
+            let y1 = base_y - ui.clamp01(gpu_hist[i]) * plot_h
+            let tl = ui.canvas.Pt.new(x0, y0)
+            let tr = ui.canvas.Pt.new(x1, y1)
+            let bl = ui.canvas.Pt.new(x0, base_y)
+            let br = ui.canvas.Pt.new(x1, base_y)
+            ui.canvas.Ctx.tri(mut c, tl, tr, br, s_top, s_top, s_bot, 0u32)
+            ui.canvas.Ctx.tri(mut c, tl, br, bl, s_top, s_bot, s_bot, 0u32)
+            ui.canvas.Ctx.line(mut c, tl, tr, s_line)
+        }
+    }
+
+    // Live endpoint beacon dots (subtle breathing halo only while Live)
+    if !cpu_hist.is_empty() {
+        let lx = (offset + cpu_hist.len() - 1u64).to_f32() * step_x
+        let ly = base_y - ui.clamp01(cpu_hist[cpu_hist.len() - 1u64]) * plot_h
+        let dot_st = ui.canvas.StrokeStyle { width: 5.0, ink: primary, caps: ui.CAP_ROUND }
+        ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(lx, ly), ui.canvas.Pt.new(lx + 0.1, ly), dot_st)
+    }
+    if !gpu_hist.is_empty() {
+        let gx = (g_off + gpu_hist.len() - 1u64).to_f32() * step_x
+        let gy = base_y - ui.clamp01(gpu_hist[gpu_hist.len() - 1u64]) * plot_h
+        let halo_drift = if live {
+            ui.canvas.Drift.Breathe { period_ns: 2_000_000_000u64, low: 0.25 }
+        } else {
+            ui.canvas.Drift.Still
+        }
+        let halo_st = ui.canvas.StrokeStyle {
+            width: 2.0,
+            ink: with_alpha(secondary, 0.55),
+            caps: ui.CAP_ROUND,
+            drift: halo_drift,
+        }
+        let core_st = ui.canvas.StrokeStyle { width: 5.5, ink: secondary, caps: ui.CAP_ROUND }
+        ui.canvas.Ctx.ring(mut c, ui.canvas.Pt.new(gx, gy), 6.0, 0.0, TAU, 1.0, halo_st)
+        ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(gx, gy), ui.canvas.Pt.new(gx + 0.1, gy), core_st)
+    }
+}
+
+priv struct NavSpec {
+    label: str,
+    count: str,
+    shortcut: str,
+    tab_ix: u64,
+    active: bool,
+}
+
+priv fn rail_nav_item(mut v: ui.View<UiMsg>, key: str, spec: NavSpec, p: Pal) {
+    let bg = if spec.active { p.elevated } else { ui.Color.clear() }
+    let fg = if spec.active { p.text } else { p.muted }
+    let cnt_fg = if spec.active { p.crimson } else { p.dim }
     let row_st = v.style(
         ui.Style.plain()
             .with_bg(bg)
             .with_hover_bg(p.hover)
+            .with_border(1.0, if spec.active { p.hair } else { ui.Color.clear() })
             .with_radius(6.0)
             .with_corners(.Rounded)
     )
-    let lbl_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.5, if active { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM })).with_color(fg))
+    let lbl_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.5, if spec.active { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM })).with_color(fg))
     let cnt_st = v.style(ui.Style.plain().with_font(ui.Font.sized(11.0, ui.FACE_MONO)).with_color(cnt_fg))
     let hit_st = v.style(ui.Style.plain())
-    let bar_color = if active { p.crimson } else { ui.Color.clear() }
+    let bar_color = if spec.active { p.crimson } else { ui.Color.clear() }
     let bar_st = v.style(ui.Style.plain().with_bg(bar_color).with_radius(1.0).with_corners(.Rounded))
 
-    v.stack(key, ui.Box { w: .Fill, h: .Fixed(32.0), style: row_st }) { mut v =>
-        v.row("in", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(10.0, 0.0), justify: .SpaceBetween, align: .Center, gap: 8.0 }) { mut v =>
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed(34.0), style: row_st }) { mut v =>
+        v.row("in", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(10.0, 0.0), justify: .SpaceBetween, align: .Center, gap: 6.0 }) { mut v =>
             v.row("l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                 v.rect("ind", ui.Box { w: .Fixed(2.0), h: .Fixed(14.0), style: bar_st })
-                v.text("lbl", label, lbl_st)
+                v.text("lbl", spec.label, lbl_st)
             }
-            v.text("cnt", count, cnt_st)
+            v.row("r", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                v.text("cnt", spec.count, cnt_st)
+                keycap(mut v, "kc", spec.shortcut, p)
+            }
         }
-        v.button_box("hit", "", .Fill, .Fill, hit_st, UiMsg.SelectTab { index: tab_ix })
+        v.button_box("hit", "", .Fill, .Fill, hit_st, UiMsg.SelectTab { index: spec.tab_ix })
     }
 }
 
@@ -399,13 +670,12 @@ priv fn draw_rail(s: UiState, mut v: ui.View<UiMsg>, p: Pal, theme: ui.tokens.Th
     let word_st = v.style(ui.Style.plain().with_font(ui.Font.sized(16.0, ui.FACE_BOLD)).with_color(p.text))
     let ver_st = v.style(ui.Style.plain().with_font(ui.Font.sized(11.0, ui.FACE_MONO)).with_color(p.dim))
     let sec_st = v.style(ui.Style.plain().with_font(ui.Font.sized(11.0, ui.FACE_MEDIUM)).with_color(p.dim))
-    let mark_st = v.style(ui.Style.plain().with_bg(p.crimson).with_radius(3.0).with_corners(.Rounded))
-    let mark_in_st = v.style(ui.Style.plain().with_bg(p.on_crimson).with_radius(1.0).with_corners(.Rounded))
+    let mark_st = v.style(ui.Style.plain().with_bg(p.crimson).with_radius(4.0).with_corners(.Rounded))
     let stat_st = v.style(ui.Style.plain().with_font(ui.Font.sized(11.5, ui.FACE_MONO)).with_color(p.muted))
     let ctrl_lbl_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_REGULAR)).with_color(p.muted))
     let btn_st = v.style(
         ui.Style.plain()
-            .with_bg(p.surface)
+            .with_bg(p.elevated)
             .with_hover_bg(p.hover)
             .with_border(1.0, p.hair_hi)
             .with_radius(6.0)
@@ -416,11 +686,18 @@ priv fn draw_rail(s: UiState, mut v: ui.View<UiMsg>, p: Pal, theme: ui.tokens.Th
 
     v.row("rail_outer", ui.Box { w: .Fixed(RAIL_W), h: .Fill }) { mut v =>
         v.col("rail", ui.Box { w: .Fill, h: .Fill, style: rail_st, gap: 16.0 }) { mut v =>
-            // Brand wordmark with Blood crimson pulse mark
+            // Brand wordmark with flat crimson pulse mark
             v.row("brand", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
                 v.row("b_l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    v.stack("mark", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: mark_st, align: .Center, justify: .Center }) { mut v =>
-                        v.rect("bar", ui.Box { w: .Fixed(8.0), h: .Fixed(2.0), style: mark_in_st })
+                    v.stack("mark", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style: mark_st, align: .Center, justify: .Center }) { mut v =>
+                        v.canvas("pulse", ui.Size { w: 20.0, h: 20.0 }) { mut c, _ =>
+                            let ink = ui.canvas.StrokeStyle { width: 1.75, ink: ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }, caps: ui.CAP_ROUND }
+                            ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(3.5, 10.5), ui.canvas.Pt.new(7.0, 10.5), ink)
+                            ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(7.0, 10.5), ui.canvas.Pt.new(9.0, 5.5), ink)
+                            ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(9.0, 5.5), ui.canvas.Pt.new(11.5, 14.5), ink)
+                            ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(11.5, 14.5), ui.canvas.Pt.new(13.2, 10.5), ink)
+                            ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(13.2, 10.5), ui.canvas.Pt.new(16.5, 10.5), ink)
+                        }
                     }
                     v.text("name", "bhwinfo", word_st)
                 }
@@ -429,17 +706,16 @@ priv fn draw_rail(s: UiState, mut v: ui.View<UiMsg>, p: Pal, theme: ui.tokens.Th
 
             hairline_h(mut v, "sep_top", p)
 
-            // Navigation items
+            // Navigation items with keyboard keycaps
             v.col("nav", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
                 v.text("nav_lbl", "Inspect", sec_st)
                 v.spacer("nav_sp", .Fill, .Fixed(4.0))
-                rail_nav_item(mut v, "n0", "Overview", "${r.cpu.logical_threads}t", s.tab == 0u64, 0u64, p)
-                rail_nav_item(mut v, "n1", "Sensors", "${r.sensors.len()}", s.tab == 1u64, 1u64, p)
-                rail_nav_item(mut v, "n2", "Storage & Net", "${r.disks.len() + r.network.len()}", s.tab == 2u64, 2u64, p)
-                rail_nav_item(mut v, "n3", "PCI & USB", "${r.pci.len() + r.usb.len()}", s.tab == 3u64, 3u64, p)
+                rail_nav_item(mut v, "n0", NavSpec { label: "Overview", count: "${r.cpu.logical_threads}t", shortcut: "1", tab_ix: 0u64, active: s.tab == 0u64 }, p)
+                rail_nav_item(mut v, "n1", NavSpec { label: "Sensors", count: "${r.sensors.len()}", shortcut: "2", tab_ix: 1u64, active: s.tab == 1u64 }, p)
+                rail_nav_item(mut v, "n2", NavSpec { label: "Storage & Net", count: "${r.disks.len() + r.network.len()}", shortcut: "3", tab_ix: 2u64, active: s.tab == 2u64 }, p)
+                rail_nav_item(mut v, "n3", NavSpec { label: "PCI & USB", count: "${r.pci.len() + r.usb.len()}", shortcut: "4", tab_ix: 3u64, active: s.tab == 3u64 }, p)
             }
 
-            // Push controls dock to bottom
             v.spacer("flex", .Fill, .Fill)
 
             hairline_h(mut v, "sep_bot", p)
@@ -448,125 +724,151 @@ priv fn draw_rail(s: UiState, mut v: ui.View<UiMsg>, p: Pal, theme: ui.tokens.Th
             v.col("dock", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
                 v.row("live", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
                     v.row("live_l", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                        dot(mut v, "d", if s.auto_refresh { p.crimson } else { p.dim }, 6.0)
+                        v.canvas("ldot", ui.Size { w: 12.0, h: 12.0 }) { mut c, _ =>
+                            let dc = if s.auto_refresh { p.crimson } else { p.dim }
+                            let drift = if s.auto_refresh {
+                                ui.canvas.Drift.Breathe { period_ns: 1_800_000_000u64, low: 0.25 }
+                            } else {
+                                ui.canvas.Drift.Still
+                            }
+                            let halo = ui.canvas.StrokeStyle { width: 1.5, ink: with_alpha(dc, 0.45), drift }
+                            let core = ui.canvas.StrokeStyle { width: 4.5, ink: dc, caps: ui.CAP_ROUND }
+                            if s.auto_refresh {
+                                ui.canvas.Ctx.ring(mut c, ui.canvas.Pt.new(6.0, 6.0), 4.5, 0.0, TAU, 1.0, halo)
+                            }
+                            ui.canvas.Ctx.line(mut c, ui.canvas.Pt.new(6.0, 6.0), ui.canvas.Pt.new(6.1, 6.0), core)
+                        }
                         v.text("st", if s.auto_refresh { "Live" } else { "Paused" }, stat_st)
                     }
                     v.text("cnt", "#${s.refresh_count}", ver_st)
                 }
                 v.row("sw_auto", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
-                    v.text("lbl", "Auto 1.5s", ctrl_lbl_st)
+                    v.row("al", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        v.text("lbl", "Auto 1.5s", ctrl_lbl_st)
+                        keycap(mut v, "kc", "A", p)
+                    }
                     ui.kit.switch_compact(mut v, "auto", "", s.auto_refresh, UiMsg.ToggleAuto, theme)
                 }
                 v.row("sw_theme", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
-                    v.text("lbl", "Light theme", ctrl_lbl_st)
+                    v.row("tl", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        v.text("lbl", "Light mode", ctrl_lbl_st)
+                        keycap(mut v, "kc", "T", p)
+                    }
                     ui.kit.switch_compact(mut v, "light", "", s.light, UiMsg.ToggleLight, theme)
                 }
-                v.button_box("refresh", "Refresh now", .Fill, .Fixed(30.0), btn_st, UiMsg.Refresh)
+                v.stack("ref_wrap", ui.Box { w: .Fill, h: .Fixed(32.0) }) { mut v =>
+                    v.button_box("refresh", "Refresh now", .Fill, .Fill, btn_st, UiMsg.Refresh)
+                    v.row("rkc", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(10.0, 0.0), justify: .End, align: .Center }) { mut v =>
+                        keycap(mut v, "kc", "R", p)
+                    }
+                }
             }
         }
         v.rect("edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style.plain().with_bg(p.hair)) })
     }
 }
 
-priv fn hero_metric<Msg>(
-    mut v: ui.View<Msg>,
-    key: str,
-    label: str,
-    value: str,
-    sub: str,
-    value_color: ui.Color,
-    bar_ratio: f32,
-    bar_color: ui.Color,
-    show_bar: bool,
-    p: Pal,
-) {
-    let lbl_st = v.style(ui.Style.plain().with_font(ui.Font.sized(11.5, ui.FACE_MEDIUM)).with_color(p.muted))
-    let val_st = v.style(ui.Style.plain().with_font(ui.Font.sized(24.0, ui.FACE_MONO)).with_color(value_color))
+priv fn hero_metric(mut v: ui.View<UiMsg>, key: str, spec: HeroSpec, p: Pal) {
+    let lbl_st = v.style(ui.Style.plain().with_font(ui.Font.sized(11.0, ui.FACE_MEDIUM)).with_color(p.muted))
+    let val_st = v.style(ui.Style.plain().with_font(ui.Font.sized(21.0, ui.FACE_MONO)).with_color(spec.value_color))
     let sub_st = v.style(ui.Style.plain().with_font(ui.Font.sized(11.0, ui.FACE_MONO)).with_color(p.dim))
-    v.col(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(16.0, 14.0), gap: 6.0 }) { mut v =>
-        v.text("lbl", label, lbl_st)
-        v.text("val", value, val_st)
-        if show_bar {
-            meter_bar_wide(mut v, "bar", bar_ratio, bar_color, p, 140.0, 3.0)
+    let dlt_st = v.style(ui.Style.plain().with_font(ui.Font.sized(10.5, ui.FACE_MONO)).with_color(spec.delta_color))
+
+    v.row(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(14.0, 14.0), gap: 12.0, align: .Center }) { mut v =>
+        if spec.show_gauge {
+            draw_arc_gauge(mut v, "gauge", spec.ratio, spec.center_tag, spec.accent_color, p)
         }
-        v.text("sub", sub, sub_st)
+        v.col("meta", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+            v.row("top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 4.0 }) { mut v =>
+                v.text("lbl", spec.label, lbl_st)
+                if !spec.delta.is_empty() {
+                    v.text("dlt", spec.delta, dlt_st)
+                }
+            }
+            v.text("val", spec.value, val_st)
+            v.text("sub", spec.sub, sub_st)
+        }
     }
 }
 
 priv fn draw_signal_chart(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
-    let has_gpu = !find_sensor_value(s.report.sensors, "gpu-load", "").is_empty() || !find_sensor_value(s.report.sensors, "gpu-temp", "").is_empty()
+    let has_gpu_load = !find_sensor_value(s.report.sensors, "gpu-load", "").is_empty()
+    let has_gpu_temp = !find_sensor_value(s.report.sensors, "gpu-temp", "").is_empty()
     let has_cpu_load = !find_sensor_value(s.report.sensors, "cpu-load", "").is_empty()
     let primary_label = if has_cpu_load { "CPU load" } else { "Load / thread" }
-    let secondary_label = if !find_sensor_value(s.report.sensors, "gpu-load", "").is_empty() {
+    let secondary_label = if has_gpu_load {
         "GPU load"
-    } else if has_gpu {
+    } else if has_gpu_temp {
         "GPU temp"
     } else {
         "Memory used"
     }
-    let card_st = panel_style(mut v, p, true, 16.0)
+
+    let p_avg = fmt_pct_ratio(series_avg(s.cpu_hist))
+    let p_peak = fmt_pct_ratio(series_max(s.cpu_hist))
+    let s_avg = fmt_pct_ratio(series_avg(s.gpu_hist))
+    let s_peak = fmt_pct_ratio(series_max(s.gpu_hist))
+
+    let card_st = panel_style(mut v, p, true, 18.0)
     let title_st = v.style(ui.Style.plain().with_font(ui.Font.sized(13.0, ui.FACE_SEMIBOLD)).with_color(p.text))
     let leg_st = v.style(ui.Style.plain().with_font(ui.Font.sized(11.0, ui.FACE_MONO)).with_color(p.muted))
+    let stat_k_st = v.style(ui.Style.plain().with_font(ui.Font.sized(11.0, ui.FACE_MONO)).with_color(p.dim))
+    let stat_v_st = v.style(ui.Style.plain().with_font(ui.Font.sized(11.0, ui.FACE_MONO)).with_color(p.text))
     let axis_st = v.style(ui.Style.plain().with_font(ui.Font.sized(10.5, ui.FACE_MONO)).with_color(p.dim))
-    let grid_st = v.style(ui.Style.plain().with_bg(p.hair))
+
+    let vp_w = v.width()
+    let raw_cw = vp_w - RAIL_W - 48.0 - 36.0 - 44.0
+    let chart_w: f32 = if raw_cw < 360.0 { 360.0 } else if raw_cw > 960.0 { 960.0 } else { raw_cw }
 
     v.col("signal_card", ui.Box { w: .Fill, h: .Hug, style: card_st, gap: 12.0 }) { mut v =>
-        v.row("hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
-            v.text("t", "Signal history", title_st)
-            v.row("leg", ui.Box { w: .Hug, h: .Hug, gap: 14.0, align: .Center }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 12.0 }) { mut v =>
+            v.row("hl", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                v.text("t", "Signal oscilloscope", title_st)
+                stamp(mut v, "win", "42s window", p.dim, p.neutral_soft)
+            }
+            v.row("leg", ui.Box { w: .Hug, h: .Hug, gap: 16.0, align: .Center }) { mut v =>
                 v.row("l1", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                     dot(mut v, "d", p.chart_primary, 7.0)
                     v.text("tx", primary_label, leg_st)
+                    v.text("av", "avg ${p_avg}", stat_k_st)
+                    v.text("pk", "pk ${p_peak}", stat_v_st)
                 }
                 v.row("l2", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                     dot(mut v, "d", p.chart_secondary, 7.0)
                     v.text("tx", secondary_label, leg_st)
+                    v.text("av", "avg ${s_avg}", stat_k_st)
+                    v.text("pk", "pk ${s_peak}", stat_v_st)
                 }
             }
         }
 
-        // Plot area: Y labels + 24 paired vertical bar slots with hairline reference rules
-        v.row("plot_wrap", ui.Box { w: .Fill, h: .Fixed(CHART_H + 4.0), gap: 10.0, align: .End }) { mut v =>
-            v.col("y_axis", ui.Box { w: .Fixed(32.0), h: .Fixed(CHART_H), justify: .SpaceBetween }) { mut v =>
+        // Dynamic GPU dual-trace waveform canvas
+        v.row("plot_wrap", ui.Box { w: .Fill, h: .Fixed(CHART_H), gap: 10.0, align: .Center }) { mut v =>
+            v.col("y_axis", ui.Box { w: .Fixed(34.0), h: .Fixed(CHART_H - 12.0), justify: .SpaceBetween }) { mut v =>
                 v.text("y100", "100", axis_st)
                 v.text("y50", "50", axis_st)
                 v.text("y0", "0", axis_st)
             }
-            v.stack("plot", ui.Box { w: .Fill, h: .Fixed(CHART_H) }) { mut v =>
-                v.col("grid", ui.Box { w: .Fill, h: .Fill, justify: .SpaceBetween }) { mut v =>
-                    v.rect("g0", ui.Box { w: .Fill, h: .Fixed(1.0), style: grid_st })
-                    v.rect("g1", ui.Box { w: .Fill, h: .Fixed(1.0), style: grid_st })
-                    v.rect("g2", ui.Box { w: .Fill, h: .Fixed(1.0), style: grid_st })
-                }
-                v.row("bars", ui.Box { w: .Fill, h: .Fill, gap: BAR_GAP, align: .End }) { mut v =>
-                    let offset = if s.cpu_hist.len() < HISTORY_CAP { HISTORY_CAP - s.cpu_hist.len() } else { 0u64 }
-                    for slot in 0u64..HISTORY_CAP {
-                        if slot < offset {
-                            v.col_ix(slot, ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
-                                v.rect("empty", ui.Box { w: .Fill, h: .Fixed(2.0), style: v.style(ui.Style.plain().with_bg(p.track)) })
-                            }
-                        } else {
-                            let idx = slot - offset
-                            let c_val = if idx < s.cpu_hist.len() { s.cpu_hist[idx] } else { 0.0 }
-                            let g_val = if idx < s.gpu_hist.len() { s.gpu_hist[idx] } else { 0.0 }
-                            let c_h = if c_val * CHART_H < 3.0 { 3.0 } else { c_val * CHART_H }
-                            let g_h = if g_val * CHART_H < 3.0 { 3.0 } else { g_val * CHART_H }
-                            let c_st = v.style(ui.Style.plain().with_bg(p.chart_primary).with_radius(2.0).with_corners(.Rounded))
-                            let g_st = v.style(ui.Style.plain().with_bg(p.chart_secondary).with_radius(2.0).with_corners(.Rounded))
-                            v.row_ix(slot, ui.Box { w: .Fill, h: .Fill, gap: 2.0, align: .End }) { mut v =>
-                                v.rect("c", ui.Box { w: .Fill, h: .Fixed(c_h), style: c_st })
-                                v.rect("g", ui.Box { w: .Fill, h: .Fixed(g_h), style: g_st })
-                            }
-                        }
-                    }
-                }
+            v.canvas("wave", ui.Size { w: chart_w, h: CHART_H }) { mut c, _ =>
+                paint_waveform(
+                    mut c,
+                    chart_w,
+                    CHART_H,
+                    s.cpu_hist,
+                    s.gpu_hist,
+                    p.chart_primary,
+                    p.chart_secondary,
+                    p.hair,
+                    s.auto_refresh,
+                )
             }
         }
 
-        v.row("x_axis", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { top: 0.0, right: 0.0, bottom: 0.0, left: 42.0 }, justify: .SpaceBetween }) { mut v =>
-            v.text("x0", "-36s", axis_st)
-            v.text("x1", "1.5s interval", axis_st)
-            v.text("x2", "now", axis_st)
+        v.row("x_axis", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { top: 0.0, right: 0.0, bottom: 0.0, left: 44.0 }, justify: .SpaceBetween }) { mut v =>
+            v.text("x0", "-42s", axis_st)
+            v.text("x1", "-21s", axis_st)
+            v.text("x2", "${s.cpu_hist.len()}/${HISTORY_CAP} samples · 1.5s", axis_st)
+            v.text("x3", "now", axis_st)
         }
     }
 }
@@ -583,42 +885,79 @@ priv fn draw_overview(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
     let gpu_fan = find_sensor_value(r.sensors, "gpu-fan", "")
     let gpu_vram = find_sensor_value(r.sensors, "gpu-vram", "")
 
-    let mem_ratio = if r.memory.total_kb > 0 { ui.clamp01(r.memory.used_kb.to_f32() / r.memory.total_kb.to_f32()) } else { 0.0 }
-    let mem_bar_color = if mem_ratio >= 0.90 { p.crimson } else if mem_ratio >= 0.75 { p.warn } else { p.text }
+    let mem_ratio = mem_sample_ratio(r)
+    let mem_accent = if mem_ratio >= 0.90 { p.crimson } else if mem_ratio >= 0.75 { p.warn } else { p.text }
     let cpu_ratio = cpu_sample_ratio(r)
-    let cpu_bar_color = if cpu_ratio >= 0.90 { p.crimson } else if cpu_ratio >= 0.70 { p.warn } else { p.text }
+    let cpu_accent = if cpu_ratio >= 0.90 { p.crimson } else if cpu_ratio >= 0.70 { p.warn } else { p.text }
+    let cpu_dlt = series_delta(s.cpu_hist)
+    let gpu_dlt = series_delta(s.gpu_hist)
+    let mem_dlt = series_delta(s.mem_hist)
 
     let strip_st = v.style(
         ui.Style.plain()
             .with_bg(p.surface)
             .with_border(1.0, p.hair)
-            .with_radius(8.0)
+            .with_radius(10.0)
             .with_corners(.Rounded)
     )
 
     v.col("ov", ui.Box { w: .Fill, h: .Hug, gap: 16.0 }) { mut v =>
-        // 1. Hero telemetry strip (4 hairline-divided mono readouts)
+        // 1. Hero telemetry strip with 4 GPU arc dials
         v.row("hero", ui.Box { w: .Fill, h: .Hug, style: strip_st, align: .Center }) { mut v =>
             let cpu_big = if !cpu_load_str.is_empty() { cpu_load_str.clone() } else { r.system.load_1.clone() }
-            let cpu_lbl = if !cpu_load_str.is_empty() { "CPU load" } else { "Load avg (1m)" }
-            let cpu_sub = "${r.cpu.physical_cores}c / ${r.cpu.logical_threads}t · ${if r.cpu.mhz.is_empty() { "—" } else { "${r.cpu.mhz} MHz" }}"
-            hero_metric(mut v, "m_cpu", cpu_lbl, cpu_big, cpu_sub, p.text, cpu_ratio, cpu_bar_color, true, p)
+            let cpu_lbl = if !cpu_load_str.is_empty() { "CPU load" } else { "Load (1m)" }
+            let cpu_sub = "${r.cpu.physical_cores}c/${r.cpu.logical_threads}t · ${if r.cpu.mhz.is_empty() { "—" } else { "${r.cpu.mhz} MHz" }}"
+            hero_metric(mut v, "m_cpu", HeroSpec {
+                label: cpu_lbl,
+                value: cpu_big,
+                center_tag: fmt_whole_pct(cpu_ratio),
+                sub: cpu_sub,
+                delta: if s.cpu_hist.len() > 1u64 { fmt_delta_pct(cpu_dlt) } else { "" },
+                ratio: cpu_ratio,
+                value_color: p.text,
+                accent_color: cpu_accent,
+                delta_color: if cpu_dlt > 0.05 { p.crimson } else { p.dim },
+                show_gauge: true,
+            }, p)
 
-            hairline_v(mut v, "dv1", p, 72.0)
+            hairline_v(mut v, "dv1", p, 64.0)
 
-            let mem_sub = "${format_pct(r.memory.used_kb, r.memory.total_kb)} of ${format_kib(r.memory.total_kb)}"
-            hero_metric(mut v, "m_mem", "Memory used", format_kib(r.memory.used_kb), mem_sub, p.text, mem_ratio, mem_bar_color, true, p)
+            hero_metric(mut v, "m_mem", HeroSpec {
+                label: "Memory",
+                value: format_kib(r.memory.used_kb),
+                center_tag: fmt_whole_pct(mem_ratio),
+                sub: "of ${format_kib(r.memory.total_kb)}",
+                delta: if s.mem_hist.len() > 1u64 { fmt_delta_pct(mem_dlt) } else { "" },
+                ratio: mem_ratio,
+                value_color: p.text,
+                accent_color: mem_accent,
+                delta_color: p.dim,
+                show_gauge: true,
+            }, p)
 
-            hairline_v(mut v, "dv2", p, 72.0)
+            hairline_v(mut v, "dv2", p, 64.0)
 
             let t_num = parse_leading_f32(gpu_temp)
-            let t_col = if gpu_temp.is_empty() { p.dim } else if t_num >= 80.0 { p.crimson } else if t_num >= 65.0 { p.warn } else { p.text }
+            let t_col = if gpu_temp.is_empty() { p.dim } else if t_num >= 80.0 { p.crimson } else if t_num >= 65.0 { p.warn } else { p.ok }
             let t_big = if gpu_temp.is_empty() { "—" } else { gpu_temp.clone() }
-            let t_sub = if !gpu_temp.is_empty() { if !gpu_fan.is_empty() { gpu_fan.clone() } else { "GPU sensor" } } else { "${r.sensors.len()} cooling device(s)" }
-            hero_metric(mut v, "m_tmp", "GPU temp", t_big, t_sub, t_col, ui.clamp01(t_num / 100.0), t_col, !gpu_temp.is_empty(), p)
+            let t_sub = if !gpu_temp.is_empty() { if !gpu_fan.is_empty() { gpu_fan.clone() } else { "GPU die" } } else { "${r.sensors.len()} cooling dev" }
+            let t_tag = if gpu_temp.is_empty() { "—" } else { "${t_num.to_i64()}°" }
+            hero_metric(mut v, "m_tmp", HeroSpec {
+                label: "GPU temp",
+                value: t_big,
+                center_tag: t_tag,
+                sub: t_sub,
+                delta: if !gpu_temp.is_empty() && s.gpu_hist.len() > 1u64 { fmt_delta_pct(gpu_dlt) } else { "" },
+                ratio: if gpu_temp.is_empty() { 0.0 } else { ui.clamp01(t_num / 100.0) },
+                value_color: if gpu_temp.is_empty() { p.dim } else { p.text },
+                accent_color: t_col,
+                delta_color: if gpu_dlt > 0.05 { p.crimson } else { p.dim },
+                show_gauge: !gpu_temp.is_empty(),
+            }, p)
 
-            hairline_v(mut v, "dv3", p, 72.0)
+            hairline_v(mut v, "dv3", p, 64.0)
 
+            let p4_val = parse_leading_f32(gpu_power)
             let p4_lbl = if !gpu_power.is_empty() { "GPU power" } else { "Uptime" }
             let p4_big = if !gpu_power.is_empty() { gpu_power.clone() } else { format_uptime(r.system.uptime_secs) }
             let p4_sub = if !gpu_power.is_empty() {
@@ -626,20 +965,30 @@ priv fn draw_overview(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
             } else {
                 "Load ${r.system.load_1} ${r.system.load_5} ${r.system.load_15}"
             }
-            hero_metric(mut v, "m_pwr", p4_lbl, p4_big, p4_sub, if !gpu_power.is_empty() { p.crimson } else { p.text }, 0.0, p.crimson, false, p)
+            hero_metric(mut v, "m_pwr", HeroSpec {
+                label: p4_lbl,
+                value: p4_big,
+                center_tag: if !gpu_power.is_empty() { "${p4_val.to_i64()}W" } else { "" },
+                sub: p4_sub,
+                delta: "",
+                ratio: if !gpu_power.is_empty() { ui.clamp01(p4_val / 180.0) } else { 0.0 },
+                value_color: if !gpu_power.is_empty() { p.crimson } else { p.text },
+                accent_color: p.crimson,
+                delta_color: p.dim,
+                show_gauge: !gpu_power.is_empty(),
+            }, p)
         }
 
-        // 2. Live rolling signal history chart
+        // 2. Dual-trace GPU signal oscilloscope
         draw_signal_chart(s, mut v, p)
 
-        // 3. Asymmetric 2-column ledger split (compute wide, system + storage narrow)
+        // 3. Asymmetric 2-column ledger split
         let card_l_st = panel_style(mut v, p, false, 16.0)
         let card_r_st = panel_style(mut v, p, false, 16.0)
         let h_st = v.style(ui.Style.plain().with_font(ui.Font.sized(13.0, ui.FACE_SEMIBOLD)).with_color(p.text))
         let sub_st = v.style(ui.Style.plain().with_font(ui.Font.sized(11.5, ui.FACE_REGULAR)).with_color(p.muted))
 
         v.row("split", ui.Box { w: .Fill, h: .Hug, gap: 16.0, align: .Start }) { mut v =>
-            // Left wider column: Compute & Graphics ledger
             v.col("left_col", ui.Box { w: .Fill, h: .Hug, style: card_l_st, gap: 10.0 }) { mut v =>
                 v.col("ch", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
                     v.text("ct", "Processor & graphics", h_st)
@@ -675,8 +1024,7 @@ priv fn draw_overview(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
                 }
             }
 
-            // Right narrower column: System & Storage ledger
-            v.col("right_col", ui.Box { w: .Fixed(332.0), h: .Hug, style: card_r_st, gap: 10.0 }) { mut v =>
+            v.col("right_col", ui.Box { w: .Fixed(336.0), h: .Hug, style: card_r_st, gap: 10.0 }) { mut v =>
                 v.col("sh", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
                     v.text("st", "System & storage", h_st)
                     v.text("ss", or_unknown(r.system.os_name), sub_st)
@@ -751,11 +1099,12 @@ priv fn draw_sensors(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
     let lbl_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.5, ui.FACE_REGULAR)).with_color(p.text))
     let src_st = v.style(ui.Style.plain().with_font(ui.Font.sized(11.0, ui.FACE_MONO)).with_color(p.dim))
     let val_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.5, ui.FACE_MONO)).with_color(p.text))
+    let mm_st = v.style(ui.Style.plain().with_font(ui.Font.sized(11.0, ui.FACE_MONO)).with_color(p.dim))
     let tip_bg_st = v.style(
         ui.Style.plain()
             .with_bg(p.surface)
             .with_border(1.0, p.hair)
-            .with_radius(6.0)
+            .with_radius(8.0)
             .with_corners(.Rounded)
     )
     let tip_bar_st = v.style(ui.Style.plain().with_bg(p.crimson))
@@ -763,7 +1112,6 @@ priv fn draw_sensors(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
     let tip_b_st = v.style(ui.Style.plain().with_font(ui.Font.sized(12.0, ui.FACE_REGULAR)).with_color(p.muted))
 
     v.col("sens", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
-        // Filter chips
         v.row("filters", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
             filter_chip(mut v, "f0", "All", s.sensor_filter == 0u64, 0u64, p)
             filter_chip(mut v, "f1", "Thermal", s.sensor_filter == 1u64, 1u64, p)
@@ -772,7 +1120,6 @@ priv fn draw_sensors(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
             filter_chip(mut v, "f4", "Clocks & fans", s.sensor_filter == 4u64, 4u64, p)
         }
 
-        // Crimson-accented HWiNFO64 notice on Windows desktops without die temp
         if !has_cpu_temp && (std.os.target() is .Windows) {
             v.row("hwinfo_tip", ui.Box { w: .Fill, h: .Hug, style: tip_bg_st }) { mut v =>
                 v.rect("accent", ui.Box { w: .Fixed(3.0), h: .Fill, style: tip_bar_st })
@@ -783,11 +1130,13 @@ priv fn draw_sensors(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
             }
         }
 
-        // Dense instrument ledger
         v.col("ledger", ui.Box { w: .Fill, h: .Hug, style: card_st, gap: 8.0 }) { mut v =>
             v.row("th", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 12.0 }) { mut v =>
                 v.text("c0", "Sensor", hdr_st)
-                v.text("c1", "Reading", hdr_st)
+                v.row("rt", ui.Box { w: .Hug, h: .Hug, gap: 18.0, align: .Center }) { mut v =>
+                    v.text_box("mm", "Min / Peak", .Fixed(104.0), .Hug, hdr_st)
+                    v.text_box("c1", "Reading", .Fixed(98.0), .Hug, hdr_st)
+                }
             }
             hairline_h(mut v, "th_div", p)
             if matches.is_empty() {
@@ -797,19 +1146,25 @@ priv fn draw_sensors(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
                 let sn = matches[i]
                 let dc = sensor_dot_color(p, sn.kind, sn.value)
                 let br = sensor_bar_ratio(sn.kind, sn.value)
+                let skey = "${sn.name}:${sn.kind}"
+                let mm_text = match s.sensor_stats.get_view(skey) {
+                    .Some(st) => "${fmt_one_dec(st.min_v)} / ${fmt_one_dec(st.max_v)}",
+                    .None => "—",
+                }
                 v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
                     if i > 0 { hairline_h(mut v, "div", p) }
-                    v.row("r", ui.Box { w: .Fill, h: .Fixed(26.0), justify: .SpaceBetween, align: .Center, gap: 12.0 }) { mut v =>
+                    v.row("r", ui.Box { w: .Fill, h: .Fixed(28.0), justify: .SpaceBetween, align: .Center, gap: 12.0 }) { mut v =>
                         v.row("l", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                             dot(mut v, "dot", dc, 6.0)
                             v.text("lbl", or_unknown(sn.label), lbl_st)
                             v.text("id", sn.name, src_st)
                         }
-                        v.row("rt", ui.Box { w: .Hug, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                        v.row("rt", ui.Box { w: .Hug, h: .Hug, gap: 14.0, align: .Center }) { mut v =>
                             if br > 0.0 {
-                                meter_bar_wide(mut v, "m", br, dc, p, 84.0, 3.0)
+                                meter_bar_wide(mut v, "m", br, dc, p, 72.0, 3.0)
                             }
-                            v.text("val", or_unknown(sn.value), val_st)
+                            v.text_box("mm", mm_text, .Fixed(104.0), .Hug, mm_st)
+                            v.text_box("val", or_unknown(sn.value), .Fixed(98.0), .Hug, val_st)
                         }
                     }
                 }
@@ -820,8 +1175,10 @@ priv fn draw_sensors(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
 
 priv fn draw_storage_net(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
     let r = s.report
+    let total_bytes: u64 = 0u64
     let max_bytes: u64 = 1u64
     for d in r.disks {
+        total_bytes += d.size_bytes
         if d.size_bytes > max_bytes { max_bytes = d.size_bytes }
     }
     let card_d_st = panel_style(mut v, p, false, 16.0)
@@ -833,15 +1190,47 @@ priv fn draw_storage_net(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
     v.col("sn", ui.Box { w: .Fill, h: .Hug, gap: 16.0 }) { mut v =>
         v.col("disks", ui.Box { w: .Fill, h: .Hug, style: card_d_st, gap: 12.0 }) { mut v =>
             v.row("dh", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
-                v.text("t", "Storage drives", h_st)
+                v.row("dl", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    v.text("t", "Storage drives", h_st)
+                    stamp(mut v, "tot", "${format_bytes(total_bytes)} total", p.dim, p.neutral_soft)
+                }
                 stamp(mut v, "cnt", "${r.disks.len()}", p.muted, p.neutral_soft)
             }
+
+            // Proportional segmented capacity bar across all drives
+            if total_bytes > 0u64 {
+                let seg_track = v.style(ui.Style.plain().with_bg(p.track).with_radius(4.0).with_corners(.Rounded))
+                let vp_w = v.width()
+                let raw_bw = vp_w - RAIL_W - 48.0 - 32.0
+                let bar_w: f32 = if raw_bw < 280.0 { 280.0 } else { raw_bw }
+                v.row("alloc", ui.Box { w: .Fixed(bar_w), h: .Fixed(8.0), style: seg_track, gap: 2.0 }) { mut v =>
+                    for i in 0u64..r.disks.len() {
+                        let d = r.disks[i]
+                        let frac = d.size_bytes.to_f32() / total_bytes.to_f32()
+                        let seg_w = if frac * bar_w < 6.0 { 6.0 } else { frac * bar_w - 2.0 }
+                        let sc = if d.kind == "NVMe" {
+                            p.link
+                        } else if d.kind == "VirtIO" {
+                            p.crimson
+                        } else if d.kind == "SSD" {
+                            p.ok
+                        } else {
+                            p.muted
+                        }
+                        let seg_st = v.style(ui.Style.plain().with_bg(sc).with_radius(3.0).with_corners(.Rounded))
+                        v.row_ix(i, ui.Box { w: .Fixed(seg_w), h: .Fixed(8.0) }) { mut v =>
+                            v.rect("seg", ui.Box { w: .Fill, h: .Fill, style: seg_st })
+                        }
+                    }
+                }
+            }
+
             for i in 0u64..r.disks.len() {
                 let d = r.disks[i]
                 let label = if d.name.starts_with("PhysicalDrive") { d.name.clone() } else { "/dev/${d.name}" }
                 let vm = if d.vendor.is_empty() { d.model.clone() } else if d.model.is_empty() { d.vendor.clone() } else { "${d.vendor} ${d.model}" }
-                let k_fg = if d.kind == "NVMe" { p.link } else if d.kind == "SSD" { p.ok } else { p.muted }
-                let k_bg = if d.kind == "NVMe" { p.link_soft } else if d.kind == "SSD" { p.ok_soft } else { p.neutral_soft }
+                let k_fg = if d.kind == "NVMe" { p.link } else if d.kind == "VirtIO" { p.crimson } else if d.kind == "SSD" { p.ok } else { p.muted }
+                let k_bg = if d.kind == "NVMe" { p.link_soft } else if d.kind == "VirtIO" { p.crimson_soft } else if d.kind == "SSD" { p.ok_soft } else { p.neutral_soft }
                 let cap_ratio = ui.clamp01(d.size_bytes.to_f32() / max_bytes.to_f32())
                 v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
                     if i > 0 { hairline_h(mut v, "div", p) }
@@ -853,7 +1242,7 @@ priv fn draw_storage_net(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
                         }
                         v.text("sz", format_bytes(d.size_bytes), sz_st)
                     }
-                    meter_bar_wide(mut v, "cap", cap_ratio, if d.kind == "NVMe" { p.link } else { p.muted }, p, 240.0, 3.0)
+                    meter_bar_wide(mut v, "cap", cap_ratio, k_fg, p, 240.0, 3.0)
                     if !vm.is_empty() { ledger_row(mut v, "vm", "Model", vm, p) }
                     if !d.mounts.is_empty() { ledger_row(mut v, "mt", "Mounts", join_str(d.mounts, ", "), p) }
                 }
@@ -905,17 +1294,27 @@ priv fn draw_pci_usb(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
                 stamp(mut v, "cnt", "${r.pci.len()}", p.muted, p.neutral_soft)
             }
             v.row("th", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
-                v.text_box("s", "Slot", .Fixed(98.0), .Hug, th_st)
+                v.text_box("s", "Slot", .Fixed(110.0), .Hug, th_st)
                 v.text("c", "Class / vendor", th_st)
             }
             hairline_h(mut v, "th_div", p)
             for i in 0u64..r.pci.len() {
                 let d = r.pci[i]
+                let lane_col = if d.class_name.contains("VGA") || d.class_name.contains("3D") {
+                    p.crimson
+                } else if d.class_name.contains("Ethernet") || d.class_name.contains("Network") {
+                    p.link
+                } else if d.class_name.contains("storage") || d.class_name.contains("NVMe") {
+                    p.ok
+                } else {
+                    p.dim
+                }
                 v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
                     if i > 0 { hairline_h(mut v, "div", p) }
                     v.row("r", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 12.0 }) { mut v =>
-                        v.row("l", ui.Box { w: .Hug, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
-                            v.text_box("slot", d.slot, .Fixed(98.0), .Hug, slot_st)
+                        v.row("l", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                            dot(mut v, "lane", lane_col, 6.0)
+                            v.text_box("slot", d.slot, .Fixed(94.0), .Hug, slot_st)
                             v.col("meta", ui.Box { w: .Hug, h: .Hug, gap: 1.0 }) { mut v =>
                                 v.text("cls", d.class_name, cls_st)
                                 v.text("ven", "${d.vendor_name} [${d.vendor_id}:${d.device_id}]", ven_st)
@@ -975,11 +1374,20 @@ priv fn draw_ui(s: UiState, mut v: ui.View<UiMsg>) {
     let title_st = v.style(ui.Style.plain().with_font(ui.Font.sized(20.0, ui.FACE_SEMIBOLD)).with_color(p.text))
     let sub_st = v.style(ui.Style.plain().with_font(ui.Font.sized(11.5, ui.FACE_MONO)).with_color(p.muted))
 
+    // Keyboard shortcuts matching rail keycaps
+    v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods {}, UiMsg.SelectTab { index: 0u64 })
+    v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods {}, UiMsg.SelectTab { index: 1u64 })
+    v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods {}, UiMsg.SelectTab { index: 2u64 })
+    v.key(ui.KeyIn.Char { ch: 52u32 }, ui.Mods {}, UiMsg.SelectTab { index: 3u64 })
+    v.key(ui.KeyIn.Char { ch: 114u32 }, ui.Mods {}, UiMsg.Refresh)
+    v.key(ui.KeyIn.Char { ch: 97u32 }, ui.Mods {}, UiMsg.ToggleAuto)
+    v.key(ui.KeyIn.Space, ui.Mods {}, UiMsg.ToggleAuto)
+    v.key(ui.KeyIn.Char { ch: 116u32 }, ui.Mods {}, UiMsg.ToggleLight)
+
     v.row("root", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
         draw_rail(s, mut v, p, theme)
 
         v.col("main", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(24.0, 20.0), gap: 16.0 }) { mut v =>
-            // Context header (quiet, single baseline, sentence case)
             v.row("hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 12.0 }) { mut v =>
                 v.col("ht", ui.Box { w: .Hug, h: .Hug, gap: 3.0 }) { mut v =>
                     v.text("title", tab_title(s.tab), title_st)
@@ -1015,6 +1423,10 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
     let initial = load_live_report(opts.root, opts.include_loop)
     let init_cpu = cpu_sample_ratio(initial)
     let init_gpu = gpu_sample_ratio(initial)
+    let init_mem = mem_sample_ratio(initial)
+    let init_stats: Map<str, SensorStat> = Map.new()
+    update_sensor_stats(mut init_stats, initial.sensors)
+
     let clamped_tab = if opts.start_tab > 3u64 { 0u64 } else { opts.start_tab }
     let init_theme = active_theme(opts.start_light)
     let state = UiState {
@@ -1023,14 +1435,16 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
         light: opts.start_light,
         cpu_hist: [init_cpu],
         gpu_hist: [init_gpu],
+        mem_hist: [init_mem],
+        sensor_stats: init_stats,
     }
-    let sh = ui.Window.open(1080.0, 740.0, "bhwinfo", init_theme, ui.SurfaceMode.Standard {})
+    let sh = ui.Window.open(1160.0, 780.0, "bhwinfo", init_theme, ui.SurfaceMode.Standard {})
     if !sh.is_open() {
         return 2u8
     }
     defer sh.close()
-    let _ = sh.set_min_size(820.0, 540.0)
-    let scene = ui.Scene.new<UiMsg>(1080.0, 740.0)
+    let _ = sh.set_min_size(940.0, 600.0)
+    let scene = ui.Scene.new<UiMsg>(1160.0, 780.0)
     let ev_buf = std.buf.filled<ui.engine.HostEvent>(32u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let text = ui.OutlineText {}
     let last_ns = std.sys.Clock.now()
@@ -1084,12 +1498,16 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
             state.report = load_live_report(opts.root, opts.include_loop)
             push_history(mut state.cpu_hist, cpu_sample_ratio(state.report))
             push_history(mut state.gpu_hist, gpu_sample_ratio(state.report))
+            push_history(mut state.mem_hist, mem_sample_ratio(state.report))
+            update_sensor_stats(mut state.sensor_stats, state.report.sensors)
             last_ns = now_ns
             scene.invalidate()
         } else if state.auto_refresh && now_ns >= last_ns && (now_ns - last_ns) >= 1_500_000_000u64 {
             state.report = load_live_report(opts.root, opts.include_loop)
             push_history(mut state.cpu_hist, cpu_sample_ratio(state.report))
             push_history(mut state.gpu_hist, gpu_sample_ratio(state.report))
+            push_history(mut state.mem_hist, mem_sample_ratio(state.report))
+            update_sensor_stats(mut state.sensor_stats, state.report.sensors)
             state.refresh_count += 1u64
             last_ns = now_ns
             scene.invalidate()

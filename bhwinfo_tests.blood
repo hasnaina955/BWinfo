@@ -248,13 +248,40 @@ test "compact_kernel shortens Linux proc version and preserves Windows build" {
     assert compact_kernel("") == ""
 }
 
-test "push_history caps ring buffer at 24 samples and clamps range" {
+test "push_history caps ring buffer at 28 samples and clamps range" {
     let h: Vec<f32> = []
-    for i in 0u64..30u64 {
+    for i in 0u64..35u64 {
         push_history(mut h, i.to_f32() / 10.0)
     }
-    assert h.len() == 24
-    assert h[23] == 1.0
+    assert h.len() == 28
+    assert h[27] == 1.0
+}
+
+test "series stats compute avg max and delta" {
+    let s: Vec<f32> = [0.2, 0.4, 0.8, 0.6]
+    let avg = series_avg(s)
+    assert avg > 0.49 && avg < 0.51
+    assert series_max(s) == 0.8
+    let dlt = series_delta(s)
+    assert dlt < -0.19 && dlt > -0.21
+}
+
+test "update_sensor_stats tracks min and peak across polls" {
+    let stats: Map<str, SensorStat> = Map.new()
+    let batch1: Vec<SensorInfo> = [SensorInfo { name: "gpu0", kind: "gpu-temp", label: "RX 570", value: "45.0 °C" }]
+    let batch2: Vec<SensorInfo> = [SensorInfo { name: "gpu0", kind: "gpu-temp", label: "RX 570", value: "62.5 °C" }]
+    let batch3: Vec<SensorInfo> = [SensorInfo { name: "gpu0", kind: "gpu-temp", label: "RX 570", value: "51.0 °C" }]
+    update_sensor_stats(mut stats, batch1)
+    update_sensor_stats(mut stats, batch2)
+    update_sensor_stats(mut stats, batch3)
+    match stats.get_view("gpu0:gpu-temp") {
+        .Some(st) => {
+            assert st.min_v == 45.0
+            assert st.max_v == 62.5
+            assert st.count == 3u64
+        }
+        .None => { assert false }
+    }
 }
 
 test "sensor_matches_filter classifies sensor kinds" {
