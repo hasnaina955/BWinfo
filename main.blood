@@ -316,7 +316,13 @@ pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, s
             if std.os.target() is .Windows {
                 WinProbe.detach_console_if_standalone()
             }
-            run_ui(root, include_loop, screenshot, start_tab, start_light)
+            run_ui(UiOptions {
+                root,
+                include_loop,
+                screenshot_path: screenshot,
+                start_tab,
+                start_light,
+            })
         } else {
             run_cli_native()
         }

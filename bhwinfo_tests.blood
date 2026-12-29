@@ -247,3 +247,23 @@ test "compact_kernel shortens Linux proc version and preserves Windows build" {
     assert compact_kernel("Build 26100.3476") == "Build 26100.3476"
     assert compact_kernel("") == ""
 }
+
+test "push_history caps ring buffer at 24 samples and clamps range" {
+    let h: Vec<f32> = []
+    for i in 0u64..30u64 {
+        push_history(mut h, i.to_f32() / 10.0)
+    }
+    assert h.len() == 24
+    assert h[23] == 1.0
+}
+
+test "sensor_matches_filter classifies sensor kinds" {
+    assert sensor_matches_filter("gpu-temp", 0)
+    assert sensor_matches_filter("gpu-temp", 1)
+    assert !sensor_matches_filter("gpu-load", 1)
+    assert sensor_matches_filter("gpu-vram", 2)
+    assert sensor_matches_filter("gpu-power", 3)
+    assert sensor_matches_filter("gpu-volt", 3)
+    assert sensor_matches_filter("gpu-clock", 4)
+    assert sensor_matches_filter("cooling", 4)
+}
