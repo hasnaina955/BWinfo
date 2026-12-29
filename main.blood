@@ -142,7 +142,7 @@ priv fn parse_args(args: Vec<str>) -> CliConfig {
 }
 
 priv fn help_text() -> str {
-    "bhwinfo 0.1.0 - Hardware information utility written in Blood\n\nUSAGE:\n  bhwinfo [OPTIONS]\n\nOUTPUT:\n  -s, --short            Compact hwinfo-style summary\n      --json             Emit structured JSON report\n      --ui, --gui        Launch native hardware & sensor UI (default on Windows)\n      --cli              Run in CLI mode even with no arguments\n      --light            Start the UI in Light theme\n      --tab N            Start the UI on tab 0..3\n      --screenshot PATH  Render one frame offscreen to PNG and exit\n      --no-color         Disable ANSI color output\n      --color            Force ANSI color output (overrides NO_COLOR)\n      --include-loop     Include loop block devices\n      --root PATH        Read /proc and /sys relative to PATH\n\nSECTIONS (default: all):\n      --all              Show every hardware section\n      --sys              OS, kernel, uptime, load, DMI/BIOS\n      --cpu              Processor model, topology, cache, features\n      --mem, --memory    RAM, swap, buffers, cache, hugepages\n      --disk             Block storage devices and mounts\n      --net, --network   Network interfaces, drivers, traffic\n      --pci              PCI bus devices and kernel drivers\n      --usb              USB devices\n      --sensors          Thermal zones, cooling devices, hwmon\n      --power            Batteries and AC adapters\n\nMISC:\n  -h, --help             Show this help message\n  -V, --version          Show version\n"
+    "bhwinfo 0.0.1 - Hardware information utility written in Blood\n\nUSAGE:\n  bhwinfo [OPTIONS]\n\nOUTPUT:\n  -s, --short            Compact hwinfo-style summary\n      --json             Emit structured JSON report\n      --ui, --gui        Launch native hardware & sensor UI (default on Windows)\n      --cli              Run in CLI mode even with no arguments\n      --light            Start the UI in Light theme\n      --tab N            Start the UI on tab 0..3\n      --screenshot PATH  Render one frame offscreen to PNG and exit\n      --no-color         Disable ANSI color output\n      --color            Force ANSI color output (overrides NO_COLOR)\n      --include-loop     Include loop block devices\n      --root PATH        Read /proc and /sys relative to PATH\n\nSECTIONS (default: all):\n      --all              Show every hardware section\n      --sys              OS, kernel, uptime, load, DMI/BIOS\n      --cpu              Processor model, topology, cache, features\n      --mem, --memory    RAM, swap, buffers, cache, hugepages\n      --disk             Block storage devices and mounts\n      --net, --network   Network interfaces, drivers, traffic\n      --pci              PCI bus devices and kernel drivers\n      --usb              USB devices\n      --sensors          Thermal zones, cooling devices, hwmon\n      --power            Batteries and AC adapters\n\nMISC:\n  -h, --help             Show this help message\n  -V, --version          Show version\n"
 }
 
 priv fn write_stdout_status(s: str) -> u8 needs { std.sys.Stdio } {
@@ -185,7 +185,7 @@ priv fn run_cli() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
         return write_stdout_status(help_text())
     }
     if cfg.version {
-        return write_stdout_status("bhwinfo 0.1.0\n")
+        return write_stdout_status("bhwinfo 0.0.1\n")
     }
     let report = probe_all(cfg.root, cfg.include_loop)
     let color = if cfg.color_explicit {
@@ -224,7 +224,7 @@ priv fn run_cli_native() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, W
         return write_stdout_status(help_text())
     }
     if cfg.version {
-        return write_stdout_status("bhwinfo 0.1.0\n")
+        return write_stdout_status("bhwinfo 0.0.1\n")
     }
     let report = if cfg.root.is_empty() && (std.os.target() is .Windows) {
         probe_windows()
@@ -311,7 +311,7 @@ pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, s
         } else if want_help {
             write_stdout_status(help_text())
         } else if want_version {
-            write_stdout_status("bhwinfo 0.1.0\n")
+            write_stdout_status("bhwinfo 0.0.1\n")
         } else if !force_cli && (want_ui || default_ui) {
             if std.os.target() is .Windows {
                 WinProbe.detach_console_if_standalone()

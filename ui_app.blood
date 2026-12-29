@@ -701,7 +701,7 @@ priv fn draw_rail(s: UiState, mut v: ui.View<UiMsg>, p: Pal, theme: ui.tokens.Th
                     }
                     v.text("name", "bhwinfo", word_st)
                 }
-                v.text("ver", "0.1.0", ver_st)
+                v.text("ver", "0.0.1", ver_st)
             }
 
             hairline_h(mut v, "sep_top", p)
