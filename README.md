@@ -6,6 +6,8 @@ Inspect a machine, watch a workload, and compare hardware across upgrades. bhwin
 
 *The screenshot uses a simulated workstation. Actual sensor availability depends on your machine.*
 
+[Watch Redline, the 28-second launch film](docs/redline/Redline.mp4) · [Explore the Bloodshot scene and benchmark data](docs/redline/README.md)
+
 ## Try the Windows x64 preview
 
 The portable `bhwinfo.exe` launches the dashboard on Windows 10 or 11 x64. Run it from an ordinary user account. It uses the Windows Direct3D 12 and DirectWrite libraries. If the graphics host cannot open, bhwinfo tries a Win32 sensor panel. Choose the panel directly on older GPUs or remote desktops.

@@ -1,0 +1,306 @@
+/// A projected silicon package wakes up on the first downbeat. All product plates
+/// are offscreen renders of bhwinfo reading a simulated workstation.
+namespace bloodshot.redline
+
+priv const BLACK: ui.Color = ui.Color.srgb(10u8, 10u8, 13u8, 1.0)
+priv const WHITE: ui.Color = ui.Color.srgb(246u8, 244u8, 236u8, 1.0)
+priv const RED: ui.Color = ui.Color.srgb(255u8, 55u8, 49u8, 1.0)
+priv const MUTED: ui.Color = ui.Color.srgb(163u8, 161u8, 169u8, 1.0)
+priv const GRID: ui.Color = ui.Color.srgb(45u8, 44u8, 49u8, 1.0)
+priv const STEEL: ui.Color = ui.Color.srgb(85u8, 84u8, 91u8, 1.0)
+priv const BURGUNDY: ui.Color = ui.Color.srgb(88u8, 15u8, 24u8, 1.0)
+priv const PEACH: ui.Color = ui.Color.srgb(255u8, 180u8, 134u8, 1.0)
+
+priv fn ease(t: f32) -> f32 {
+    let u = ui.clamp01(t)
+    1.0 - (1.0 - u) * (1.0 - u) * (1.0 - u) * (1.0 - u)
+}
+
+priv fn word(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, id: str, text: str,
+             x: f32, y: f32, size: f32, color: ui.Color) {
+    let face = if size < 17.0 { ui.FACE_MONO } else if size < 30.0 { ui.FACE_MEDIUM } else { ui.FACE_BOLD }
+    bloodshot.draw_text(mut v, mut stage, id, text, bloodshot.TextSpec { x, y, size_pt: size, ink: color, face, loose: 1.0 })
+}
+
+priv fn strip(mut stage: bloodshot.Stage, x: f32, y: f32, w: f32, h: f32, skew: f32, color: ui.Color) {
+    let points = [ui.canvas.Pt.new(x + skew,y), ui.canvas.Pt.new(x + skew + w,y),
+        ui.canvas.Pt.new(x + w,y+h), ui.canvas.Pt.new(x,y+h)]
+    stage.fill_quad_gradient(points, [color,color,color,color])
+}
+
+@derive(Copy)
+priv struct Camera {
+    priv x: f32
+    priv y: f32
+    priv a: f32
+    priv b: f32
+    priv zoom: f32
+    priv tilt: f32
+}
+
+priv fn point(cam: Camera, x: f32, y: f32, z: f32) -> ui.canvas.Pt {
+    let across = x * cam.a - y * cam.b
+    let deep = x * cam.b + y * cam.a
+    let scale = cam.zoom * 920.0 / (920.0 - deep * 0.64 - z * 0.4)
+    ui.canvas.Pt.new(cam.x + across * scale, cam.y + (deep * cam.tilt - z) * scale)
+}
+
+priv fn plane(mut st: bloodshot.Stage, c: Camera, x: f32, y: f32, z: f32, w: f32, h: f32, a: ui.Color, b: ui.Color) {
+    let quad = [point(c,x,y,z), point(c,x+w,y,z), point(c,x+w,y+h,z), point(c,x,y+h,z)]
+    st.fill_quad_gradient(quad, [a,b,b,a])
+}
+
+priv fn slab(mut st: bloodshot.Stage, c: Camera, s: f32, z: f32, h: f32, a: ui.Color, b: ui.Color, edge: ui.Color) {
+    st.fill_quad_gradient([point(c,-s,s,z),point(c,s,s,z),point(c,s,s,z+h),point(c,-s,s,z+h)], [BLACK,edge,edge,BLACK])
+    st.fill_quad_gradient([point(c,s,-s,z),point(c,s,s,z),point(c,s,s,z+h),point(c,s,-s,z+h)], [edge,BLACK,BLACK,edge])
+    plane(mut st,c,-s,-s,z+h,2.0*s,2.0*s,a,b)
+}
+
+priv fn silicon(mut st: bloodshot.Stage, time: f32, center: f32, scale: f32) {
+    let t = ease(time * 0.64)
+    let (sn,cs) = std.f32.sin_cos(0.26 + 0.42*t + 0.055*time)
+    let cam = Camera { x: center, y: 291.0, a: cs, b: sn, zoom: scale * (1.12 - 0.12*t), tilt: 0.48 + t*0.22 }
+    let hot = ease((time - 0.38) * 2.2)
+    for j in 0u64..21u64 {
+        let y = j.to_f32()*12.0 - 120.0
+        let d = 40.0 + (j % 7u64).to_f32() * 13.0
+        let lead = (1.0 - ease((time - 0.014*j.to_f32())*1.2)) * d
+        let ink = bloodshot.mix_color(GRID,RED,hot*0.62)
+        plane(mut st,cam,-132.0-d,y,0.0,d,1.0,BLACK,ink)
+        plane(mut st,cam,132.0,y,0.0,d,1.0,ink,BLACK)
+        plane(mut st,cam,y,-132.0-d,0.0,1.0,d,ink,ink)
+        plane(mut st,cam,y,132.0,0.0,1.0,d,ink,ink)
+        plane(mut st,cam,-137.0-lead,y-0.8,0.0,5.0,2.6,RED,PEACH)
+        plane(mut st,cam,132.0+lead,y-0.8,0.0,5.0,2.6,PEACH,RED)
+    }
+    slab(mut st,cam,132.0,0.0,10.0,STEEL,GRID,RED)
+    plane(mut st,cam,-129.0,-129.0,10.1,258.0,258.0,GRID,BLACK)
+    for j in 0u64..26u64 {
+        let pos = -115.0+j.to_f32()*9.0
+        let shade = if j % 4u64 == 0 { PEACH } else { STEEL }
+        plane(mut st,cam,pos,-126.0,11.0,5.5,14.0,shade,BLACK)
+        plane(mut st,cam,pos,112.0,11.0,5.5,14.0,shade,BLACK)
+        plane(mut st,cam,-126.0,pos,11.0,14.0,5.5,BLACK,shade)
+        plane(mut st,cam,112.0,pos,11.0,14.0,5.5,BLACK,shade)
+    }
+    let z = 14.0 + 34.0 * (1.0 - ease(time*1.6))
+    slab(mut st,cam,104.0,z,12.0,WHITE,STEEL,STEEL)
+    slab(mut st,cam,100.0,z+12.0,4.0,GRID,BLACK,BLACK)
+    for j in 0u64..8u64 {
+        for k in 0u64..8u64 {
+            let x = j.to_f32()*22.0-87.0
+            let y = k.to_f32()*22.0-87.0
+            let light = ease((time-0.53-(j+k).to_f32()*0.049)*4.0)
+            let (wave,_) = std.f32.sin_cos(x*0.034 + y*0.017 + time*5.0)
+            let glow = bloodshot.mix_color(GRID, RED, light*(0.58+0.39*wave))
+            plane(mut st,cam,x,y,z+17.0,19.0,19.0,glow,BURGUNDY)
+            plane(mut st,cam,x,y,z+17.1,19.0,1.1,bloodshot.mix_color(STEEL,PEACH,light),glow)
+        }
+    }
+}
+
+priv const INK: ui.Color = ui.Color.srgb(19u8,19u8,23u8,1.0)
+priv const RUBY: ui.Color = ui.Color.srgb(188u8,18u8,34u8,1.0)
+
+priv fn cycle(t: f32) -> f32 { t - t.to_u64().to_f32() }
+priv fn ribbon(mut st: bloodshot.Stage, x: f32, y: f32, u: f32, v: f32, h: f32, ink: ui.Color) {
+    let p = [ui.canvas.Pt.new(x,y-h),ui.canvas.Pt.new(u,v-h),ui.canvas.Pt.new(u,v+h),ui.canvas.Pt.new(x,y+h)]
+    st.fill_quad_gradient(p,[ink,ink,ink,ink])
+}
+
+// Travelling streaks in a projected radial field. No raster effects.
+priv fn flight(mut st: bloodshot.Stage, t: f32, x: f32, y: f32, radius: f32) {
+    for i in 0u64..164u64 {
+        let f = i.to_f32()
+        let (sn,cs) = std.f32.sin_cos(f*2.39996+t*0.075)
+        let a = cycle(f*0.6180339 + t*(0.53+0.11*(i%6).to_f32()))
+        let d = radius + 450.0*a*a*a
+        let tail = d + 7.0 + 78.0*a*a
+        let c = if i%9 == 0 { RED } else { bloodshot.mix_color(GRID,BURGUNDY,a) }
+        ribbon(mut st,x+cs*d,y+sn*d*0.73,x+cs*tail,y+sn*tail*0.73,0.28+a*0.9,c)
+    }
+}
+
+priv fn mark(mut st: bloodshot.Stage, x:f32, y:f32, t:f32) {
+    for j in 0u64..3u64 {
+        let f = j.to_f32()
+        strip(mut st,x+21.0*f,y,14.5,36.0*ease(t*3.8-f*0.28),15.0,RED)
+    }
+}
+
+priv fn headline(mut v: ui.View<bloodshot.PreviewMsg>, mut st:bloodshot.Stage, t:f32, closing:bool) {
+    let a = ease(t*2.8)
+    flight(mut st,t,694.0,270.0,212.0)
+    let (pulse,_) = std.f32.sin_cos(t*12.56637)
+    silicon(mut st,0.73+t,692.0+22.0*(1.0-a),1.015+0.035*pulse)
+    mark(mut st,49.0,142.0,t)
+    strip(mut st,44.0,44.0,330.0,24.0,0.0,BLACK)
+    word(mut v,mut st,"badge",if closing {"WINDOWS X64   /   LINUX"} else {"HARDWARE MONITOR   /   BUILT IN BLOOD"},50.0,48.0,12.5,PEACH)
+    word(mut v,mut st,"name","bhwinfo",42.0,181.0+10.0*(1.0-a),97.0,WHITE)
+    word(mut v,mut st,"tag",if closing {"github.com/hasnaina955/bhwinfo"} else {"Follow every spike."},50.0,318.0,if closing {16.0} else {26.0},WHITE)
+}
+
+priv fn stage_size(mut v: ui.View<bloodshot.PreviewMsg>, mut st:bloodshot.Stage, t:f32) {
+    let a = ease(t*1.22)
+    let b = ease((t-0.22)*1.3)
+    word(mut v,mut st,"sizek","01    /    WINDOWS X64     +     EXECUTABLE SIZE",48.0,42.0,14.0,RED)
+    word(mut v,mut st,"less","79.19%",39.0,83.0,116.0,WHITE)
+    word(mut v,mut st,"sub","smaller",531.0,156.0,39.0,RED)
+    for i in 0u64..80u64 {
+        let f=i.to_f32()
+        let x=49.0+10.73*f
+        let j=if i%5==0 { 11.0 } else { 4.0 }
+        strip(mut st,x,241.0-j,1.0,j,0.0,STEEL)
+    }
+    strip(mut st,48.0,272.0,858.0*a,24.0,6.0,STEEL)
+    strip(mut st,48.0,365.0,178.53*b,24.0,6.0,RED)
+    word(mut v,mut st,"them","HWiNFO64   /   8.70",49.0,306.0,16.0,WHITE)
+    word(mut v,mut st,"theirsize","12.69 MB",816.0,305.0,16.0,WHITE)
+    word(mut v,mut st,"us","bhwinfo   /   0.0.1",49.0,400.0,16.0,WHITE)
+    word(mut v,mut st,"oursize","2.64 MB",823.0,400.0,16.0,RED)
+    word(mut v,mut st,"scope","Portable EXE files only   /   Different feature sets   /   Decimal MB",49.0,470.0,12.0,MUTED)
+}
+
+priv fn stage_speed(mut v: ui.View<bloodshot.PreviewMsg>, mut st:bloodshot.Stage, t:f32, inverse:bool) {
+    let main = if inverse {INK} else {WHITE}
+    let ink = if inverse {RUBY} else {RED}
+    let bone = if inverse {ui.Color.srgb(206u8,201u8,193u8,1.0)} else {GRID}
+    for i in 0u64..134u64 {
+        let f=i.to_f32()
+        let d = cycle(f*0.243+t*0.19)
+        let (sn,cs) = std.f32.sin_cos(-2.48+4.98*f/133.0)
+        let power=if inverse {0.773} else {0.92}
+        let active = f/133.0 < power*ease(t*0.92)
+        let r = if i%5 == 0 {152.0} else {166.0}
+        let u = 190.0 + 12.0*d
+        ribbon(mut st,732.0+r*sn,266.0-r*cs,732.0+u*sn,266.0-u*cs,1.75,if active {ink} else {bone})
+    }
+    let (sn,cs) = std.f32.sin_cos(-2.48+4.98*ease(t*0.92)*(if inverse {0.773} else {0.92}))
+    ribbon(mut st,732.0,266.0,732.0+140.0*sn,266.0-140.0*cs,2.25,ink)
+    strip(mut st,723.0,257.0,18.0,18.0,0.0,main)
+    word(mut v,mut st,"speedk","02    /    BHWINFO POLLING BENCHMARK",48.0,42.0,14.0,ink)
+    word(mut v,mut st,"ratio",if inverse {"77.3%"} else {"4.40×"},36.0,127.0,134.0,main)
+    word(mut v,mut st,"meaning",if inverse {"less time per refresh"} else {"faster live refresh"},48.0,297.0,34.0,main)
+    word(mut v,mut st,"what","vs. a full bhwinfo scan",49.0,355.0,21.0,main)
+    word(mut v,mut st,"ms",if inverse {"1.897 → 0.431 ms"} else {"0.431 ms"},if inverse {643.0} else {686.0},380.0,16.0,main)
+    word(mut v,mut st,"conditions","Linux VM   /   100 samples   /   Median probe time   /   No UI or startup",49.0,470.0,12.0,main)
+}
+
+// Each point below is the GPU junction reading of one logged sample from
+// example.ndjson. Keep equal sample spacing, including delayed captures.
+priv fn stage_heat(mut v: ui.View<bloodshot.PreviewMsg>, mut st:bloodshot.Stage, t:f32) {
+    let values: [f32;44] = [77.7,81.0,85.6,87.0,90.3,91.8,92.8,92.8,92.8,93.0,92.9,92.1,90.7,87.5,84.8,80.1,76.7,73.3,68.5,65.6,63.1,61.2,59.8,59.1,59.3,60.3,61.9,64.0,66.6,69.6,71.3,72.9,72.9,74.6,76.3,78.0,79.7,81.3,84.4,87.2,89.5,91.3,92.5,93.0]
+    word(mut v,mut st,"heatk","03    /    GPU JUNCTION    +    DEMO RECORDING",49.0,42.0,14.0,RED)
+    word(mut v,mut st,"heat","Find the spike.",43.0,80.0,68.0,WHITE)
+    word(mut v,mut st,"peak","93.0 °C",755.0,107.0,34.0,RED)
+    for i in 0u64..9u64 { strip(mut st,50.0+i.to_f32()*106.5,210.0,1.0,215.0,0.0,GRID) }
+    for i in 0u64..72u64 { strip(mut st,50.0+i.to_f32()*12.0,267.0,6.0,1.5,0.0,STEEL) }
+    let cursor=ui.clamp01(t*0.47)*43.0
+    for i in 0u64..43u64 {
+        let x=50.0+i.to_f32()*19.8
+        let y=225.0+(93.0-values[i])*5.3
+        let u=225.0+(93.0-values[i+1])*5.3
+        let ink=if i.to_f32()>cursor {GRID} else if values[i] >= 85.0 {RED} else {WHITE}
+        ribbon(mut st,x,y,x+20.1,u,2.4,ink)
+        if i.to_f32()<cursor && values[i]>=85.0 { strip(mut st,x,y+7.0,6.0,267.5-y,0.0,BURGUNDY) }
+    }
+    strip(mut st,50.0+cursor*19.8,199.0,2.0,225.0,0.0,RED)
+    word(mut v,mut st,"diagnosis","44 samples     /     85 °C limit     /     2 threshold crossings",49.0,465.0,15.0,WHITE)
+}
+
+priv fn monitor(mut v: ui.View<bloodshot.PreviewMsg>, mut st:bloodshot.Stage, t:f32, overlay:bool) {
+    let a=ease(t*1.6)
+    let b=if overlay { 0.45238 } else {0.625}
+    let w=561.0+18.0*a
+    let h=w*b
+    if overlay { flight(mut st,t,644.0,264.0,129.0) }
+    let x=624.0-w*0.5
+    let y=264.0-h*0.5
+    strip(mut st,x-3.0,y-3.0,w+6.0,h+6.0,0.0,GRID)
+    strip(mut st,x-3.0,y-3.0,w*a*0.44,3.0,0.0,RED)
+    st.image(if overlay {4u32} else {3u32},ui.Rect.new(x,y,w,h),1.0)
+    word(mut v,mut st,"mode",if overlay {"05   /   OVERLAY"} else {"04   /   REPLAY"},46.0,113.0,14.0,RED)
+    word(mut v,mut st,"lead",if overlay {"Stay in"} else {"Roll it"},43.0,170.0,57.0,WHITE)
+    word(mut v,mut st,"verb",if overlay {"flow."} else {"back."},43.0,228.0,57.0,WHITE)
+    word(mut v,mut st,"explain",if overlay {"Keep stats on top."} else {"Step through a log."},46.0,334.0,16.0,WHITE)
+    word(mut v,mut st,"demo","NATIVE UI    /    SIMULATED SYSTEM",48.0,469.0,12.0,MUTED)
+}
+
+@derive(Copy)
+pub struct Redline { pub beats: u64 }
+impl bloodshot.Painter for Redline {
+    fn draw(r: Redline, sample: bloodshot.Sample, mut stage:bloodshot.Stage, mut v:ui.View<bloodshot.PreviewMsg>) {
+        let t=sample.t_ns.to_f32()/1000000000.0
+        let tick=sample.t_ns/500000000u64
+        let bg=if tick>=27 && tick<33 {WHITE} else {BLACK}
+        let root=v.style(ui.Style {bg: .Some(bg)})
+        v.stack("root",ui.Box { style:root, w:.Fill,h:.Fill }) { mut v =>
+            if tick < 3 {
+                flight(mut stage,t*1.75,480.0,272.0,90.0)
+                silicon(mut stage,t,480.0,1.29+0.95*(1.0-ease(t*0.86)))
+            } else if tick < 8 {
+                headline(mut v,mut stage,t-1.5,false)
+            } else if tick < 13 {
+                flight(mut stage,t,480.0,260.0,185.0)
+                let w=790.0+29.0*(1.0-ease((t-4.0)*1.8))
+                stage.image(1u32,ui.Rect.new(480.0-w*0.5,270.0-w*0.3125,w,w*0.625),1.0)
+                let a=cycle((t-4.0)*0.55)
+                strip(mut stage,62.0,30.0+412.0*a,5.0,66.0,0.0,RED)
+                strip(mut stage,892.0,441.0-412.0*a,5.0,66.0,0.0,RED)
+            } else if tick < 20 {stage_size(mut v,mut stage,t-6.5)}
+            else if tick < 27 {stage_speed(mut v,mut stage,t-10.0,false)}
+            else if tick < 33 {stage_speed(mut v,mut stage,t-13.5,true)}
+            else if tick < 39 {stage_heat(mut v,mut stage,t-16.5)}
+            else if tick < 45 {monitor(mut v,mut stage,t-19.5,false)}
+            else if tick < 50 {monitor(mut v,mut stage,t-22.5,true)}
+            else {headline(mut v,mut stage,t-25.0,true)}
+            strip(mut stage,0.0,536.0,960.0*t*2.0/r.beats.to_f32(),4.0,0.0,RED)
+        }
+    }
+}
+
+priv fn film(wav: Option<str>) -> bloodshot.Scene<Redline> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    let g=bloodshot.BeatGrid.new(120.0)
+    let seq=bloodshot.Seq.new()
+    let cues: [u64;10] =[0,3,8,13,20,27,33,39,45,50]
+    let names: [str;10] =["Boot","Brand","Overview","Footprint","Refresh","Latency","Heat","Rewind","Overlay","Outro"]
+    let cuts: Vec<u64> =[]
+    for i in 0u64..10u64 {
+        seq.seek(g.beat_ns(cues[i]))
+        let _=seq.beat(names[i])
+        if i>0 { cuts.push(g.beat_ns(cues[i])) }
+    }
+    seq.seek(g.beat_ns(56))
+    let clips:Vec<bloodshot.AudioClip> = match wav {
+        // The OpenAI Sound mix already includes its final decay and headroom.
+        .Some(path) => [bloodshot.AudioClip.single(path)]
+        .None => []
+    }
+    bloodshot.Scene<Redline> {
+        title:"bhwinfo / Redline"
+        duration_ns:g.beat_ns(56)
+        tl:seq.compile_timeline()?
+        spec:bloodshot.CanvasSpec { fps:bloodshot.Fps(30u32),..bloodshot.CanvasSpec.hd1080p60() }
+        rig:Redline {beats:56}
+        images:[
+            bloodshot.ImageSpec {slot:1u32,path:"assets/overview.png"}
+            bloodshot.ImageSpec {slot:3u32,path:"assets/replay.png"}
+            bloodshot.ImageSpec {slot:4u32,path:"assets/overlay.png"}
+        ]
+        cuts
+        audio:clips
+    }
+}
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        let params = try { bloodshot.FilmParams.parse(std.os.args())? } catch { u => return cli.report(u) }
+        try {
+            params.apply_cli_overrides()?
+            let .Some(opts) = params.finish()? else { return 0u8 }
+            let audio: Option<str> = if opts.uses_audio() { Option.Some("assets/redline.wav") } else { .None }
+            bloodshot.run_scene_cli(film(audio)?,opts)
+        } catch {
+            e => { std.sys.Stdio.eprintln(e.detail); 1u8 }
+        }
+    }
+}
