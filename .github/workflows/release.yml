@@ -249,11 +249,22 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "clang failed on $_ ($LASTEXITCODE)" }
           } -ThrottleLimit ([Environment]::ProcessorCount)
 
-          # Compile bhwinfo Win32 probe with MSVC cl.exe (/MD matches -fms-runtime-lib=dll)
-          $winProbe = Join-Path $irDir "native\p0000\win_probe.c"
-          if (-not (Test-Path -LiteralPath $winProbe)) { throw "Missing staged win_probe.c: $winProbe" }
-          & cl.exe /nologo /O2 /MD /DWIN32_LEAN_AND_MEAN /D_WIN32_WINNT=0x0A00 /c $winProbe ("/Fo" + (Join-Path $objDir "native_win_probe.obj"))
-          if ($LASTEXITCODE -ne 0) { throw "cl.exe failed on win_probe.c ($LASTEXITCODE)" }
+          # Both Win32 sources are staged by Blood. Match the IR's dynamic CRT.
+          foreach ($name in @("win_probe", "win_panel")) {
+            $source = Join-Path $irDir "native\p0000\$name.c"
+            if (-not (Test-Path -LiteralPath $source)) { throw "Missing staged source: $source" }
+            $nativeObject = Join-Path $objDir "native_$name.obj"
+            & cl.exe /nologo /O2 /MD /std:c17 /D_WIN32_WINNT=0x0A00 /c $source "/Fo$nativeObject"
+            if ($LASTEXITCODE -ne 0) { throw "cl.exe failed on $name.c ($LASTEXITCODE)" }
+          }
+
+          # Resolve icon and application manifest relative to the resource file.
+          $resources = Join-Path $objDir "bhwinfo.res"
+          Push-Location "src\assets"
+          try {
+            & rc.exe /nologo /fo $resources bhwinfo.rc
+            if ($LASTEXITCODE -ne 0) { throw "rc.exe failed ($LASTEXITCODE)" }
+          } finally { Pop-Location }
 
           # Compile staged pkg/ui Windows D3D12/DirectWrite/DirectComposition/UIA C sources
           $uiRoot = Join-Path $irDir "native\p0001"
@@ -288,14 +299,14 @@ jobs:
           $outExe = Join-Path $stageDir "bhwinfo.exe"
           $winLibs = @(
             "kernel32.lib", "advapi32.lib", "iphlpapi.lib", "setupapi.lib", "psapi.lib", "pdh.lib",
-            "d3d12.lib", "dxgi.lib", "dwrite.lib", "dcomp.lib", "dwmapi.lib", "imm32.lib",
+            "d3d12.lib", "dxgi.lib", "dwrite.lib", "dwmapi.lib", "dcomp.lib", "imm32.lib", "shell32.lib",
             "ole32.lib", "oleaut32.lib", "dxguid.lib", "user32.lib", "gdi32.lib",
             "synchronization.lib", "bcrypt.lib", "ws2_32.lib",
             "legacy_stdio_definitions.lib", "msvcrt.lib", "ucrt.lib", "vcruntime.lib"
           )
-          & lld-link.exe /NOLOGO /Brepro /SUBSYSTEM:CONSOLE /STACK:8388608 /NODEFAULTLIB:libcmt `
+          & lld-link.exe /NOLOGO /Brepro /SUBSYSTEM:CONSOLE /STACK:16777216 /NODEFAULTLIB:libcmt `
             /OPT:REF /OPT:SAFEICF /DEBUG:NONE `
-            "/OUT:$outExe" "@$rsp" @winLibs
+            "/OUT:$outExe" "@$rsp" $resources @winLibs
           if ($LASTEXITCODE -ne 0) { throw "lld-link failed ($LASTEXITCODE)" }
 
           # Verify PE32+ x64 image and zero MinGW DLL imports
@@ -330,6 +341,7 @@ jobs:
           $parsed = $jsonText | ConvertFrom-Json
           if (-not $parsed.system.hostname) { throw "--json missing system.hostname" }
           Write-Host ("JSON smoke OK for host: " + $parsed.system.hostname)
+          & .\src\tools\smoke-windows.ps1 -Exe $exe
 
       - name: Package Windows x86_64 zip
         env:
