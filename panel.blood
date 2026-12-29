@@ -1,4 +1,4 @@
-namespace bhwinfo
+namespace bwinfo
 
 // The Win32 host only handles window messages, clipboard and the notification
 // icon. Both display paths share sampling, rolling statistics and alert logic.
@@ -6,7 +6,7 @@ priv fn panel_summary(s: UiState) -> str {
     let cpu = find_sensor_value(s.report.sensors, "cpu-load", "")
     let gpu = find_sensor_value(s.report.sensors, "gpu-load", "")
     let memory = s.report.memory
-    let text = if s.auto_refresh { "bhwinfo" } else { "Paused" }
+    let text = if s.auto_refresh { "BWinfo" } else { "Paused" }
     if !cpu.is_empty() { text = "$text   CPU $cpu" }
     if !gpu.is_empty() { text = "$text   GPU $gpu" }
     if memory.total_kb > 0 { text = "$text   RAM ${format_pct(memory.used_kb, memory.total_kb)}" }

@@ -1,4 +1,4 @@
-namespace bhwinfo
+namespace bwinfo
 
 // The on-disk schema matches --ndjson. Decode one report at a time so the
 // dashboard never holds a full hardware inventory per sample.

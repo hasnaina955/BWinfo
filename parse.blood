@@ -1,4 +1,4 @@
-namespace bhwinfo
+namespace bwinfo
 
 /// Extract a trimmed value for `key: value` lines (used for /proc/cpuinfo and /proc/meminfo).
 pub fn parse_colon_value(text: str, key: str) -> str {

@@ -1,4 +1,4 @@
-namespace bhwinfo
+namespace bwinfo
 
 test "Windows firmware walks complete DIMMs and rejects truncated tables" {
     let bytes = Vec.filled<u8>(39u64, 0u8)

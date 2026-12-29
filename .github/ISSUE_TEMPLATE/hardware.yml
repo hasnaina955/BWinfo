@@ -1,0 +1,34 @@
+name: Hardware or app issue
+description: Report a missing sensor, a suspicious reading, a crash or a display problem.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [coverage table](https://github.com/hasnaina955/bhwinfo/blob/main/docs/coverage.md) first.
+        Issues are public. Remove hostnames, serial numbers, addresses and device identifiers from screenshots and recordings.
+  - type: input
+    id: version
+    attributes:
+      label: BWinfo version and operating system
+      description: Include the output of bwinfo --version and the Windows build or Linux distribution and kernel.
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware and drivers
+      description: Include the affected device model and driver version, and mention if this is a virtual machine.
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do?
+      description: Include the command or view, polling interval and steps to reproduce the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened and what did you expect?
+      description: For a sensor discrepancy, include units and describe how you checked the reference reading.
+    validations:
+      required: true

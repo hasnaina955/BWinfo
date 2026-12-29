@@ -1,4 +1,4 @@
-namespace bhwinfo
+namespace bwinfo
 
 // Exercise the regular CLI with the in-memory Linux backend on every platform.
 priv fn run_cli() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinProbe } {
@@ -26,7 +26,7 @@ test "CLI validates sampling, format and alert flags" {
 }
 
 test "NDJSON logs complete samples and sends alert transitions to stderr" {
-    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Clock.Test, bhwinfo.WinProbe } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Clock.Test, bwinfo.WinProbe } {
         write_mock("/proc/meminfo", "MemTotal: 10000 kB\nMemAvailable: 1000 kB\n")?
         write_mock("/sys/class/thermal/thermal_zone1/type", "CPU package\n")?
         write_mock("/sys/class/thermal/thermal_zone1/temp", "84200\n")?
@@ -78,7 +78,7 @@ test "HTML escapes hardware strings and honors section filters" {
 }
 
 test "inventory diff ignores volatile counters, reports replacement, removal and addition" {
-    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Clock.Test, bhwinfo.WinProbe } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Clock.Test, bwinfo.WinProbe } {
         write_mock("/old/proc/sys/kernel/hostname", "testbox")?
         write_mock("/new/proc/sys/kernel/hostname", "testbox")?
         write_mock("/old/proc/uptime", "1.0 2.0")?

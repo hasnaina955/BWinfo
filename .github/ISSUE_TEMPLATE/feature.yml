@@ -1,0 +1,15 @@
+name: Feature or device request
+description: Suggest a workflow, a sensor or a device for BWinfo to support.
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What would you like to do?
+      description: Describe a task and the result you need from BWinfo.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Which systems would benefit?
+      description: Mention the OS, hardware model, driver or data format. Public documentation links are helpful. Leave out serial numbers and personal details.

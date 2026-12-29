@@ -34,7 +34,7 @@ static void add_icon(void) {
 static void tray_menu(void) {
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
-    AppendMenuW(menu, MF_STRING, 9, L"Show bhwinfo");
+    AppendMenuW(menu, MF_STRING, 9, L"Show BWinfo");
     AppendMenuW(menu, MF_STRING, PAUSE, panel.paused ? L"Resume" : L"Pause");
     AppendMenuW(menu, MF_STRING, RESCAN, L"Rescan devices");
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
@@ -100,35 +100,35 @@ static LRESULT CALLBACK panel_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(w,msg,wp,lp);
 }
 
-void bhwinfo_win_panel_close(void) {
+void bwinfo_win_panel_close(void) {
     if (panel.installed) Shell_NotifyIconW(NIM_DELETE, &panel.icon);
     if (panel.window) DestroyWindow(panel.window);
-    UnregisterClassW(L"BhwinfoMonitor", GetModuleHandleW(NULL));
+    UnregisterClassW(L"BWinfoMonitor", GetModuleHandleW(NULL));
     if (panel.body_font) DeleteObject(panel.body_font);
     if (panel.heading_font) DeleteObject(panel.heading_font);
     if (panel.surface) DeleteObject(panel.surface);
     ZeroMemory(&panel, sizeof(panel));
 }
 
-uint64_t bhwinfo_win_panel_open(uint64_t hidden) {
+uint64_t bwinfo_win_panel_open(uint64_t hidden) {
     HINSTANCE h = GetModuleHandleW(NULL);
     panel.surface = CreateSolidBrush(RGB(16,16,21));
     WNDCLASSW wc = {0};
     wc.lpfnWndProc = panel_proc;
-    wc.lpszClassName = L"BhwinfoMonitor";
+    wc.lpszClassName = L"BWinfoMonitor";
     wc.hInstance = h;
     wc.hbrBackground = panel.surface;
     wc.hCursor = LoadCursorW(NULL, MAKEINTRESOURCEW(32512));
     wc.hIcon = LoadIconW(h, MAKEINTRESOURCEW(1));
     if (!wc.hIcon) wc.hIcon = LoadIconW(NULL,MAKEINTRESOURCEW(32512));
     if (!RegisterClassW(&wc)) goto fail;
-    panel.window = CreateWindowExW(0, wc.lpszClassName, L"bhwinfo  /  Sensor panel",
+    panel.window = CreateWindowExW(0, wc.lpszClassName, L"BWinfo  /  Sensor panel",
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
         1000, 664, NULL, NULL, h, NULL);
     if (!panel.window) goto fail;
     panel.body_font = CreateFontW(-16,0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,FIXED_PITCH,L"Consolas");
     panel.heading_font = CreateFontW(-23,0,0,0,FW_SEMIBOLD,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
-    panel.header = CreateWindowExW(0,L"STATIC",L"bhwinfo",WS_VISIBLE|WS_CHILD|SS_NOPREFIX,
+    panel.header = CreateWindowExW(0,L"STATIC",L"BWinfo",WS_VISIBLE|WS_CHILD|SS_NOPREFIX,
         20,14,930,36,panel.window,NULL,h,NULL);
     panel.text = CreateWindowExW(0,L"EDIT",L"",WS_VISIBLE|WS_CHILD|WS_VSCROLL|WS_HSCROLL|
         ES_MULTILINE|ES_AUTOVSCROLL|ES_AUTOHSCROLL|ES_READONLY|ES_NOHIDESEL,20,108,930,478,panel.window,NULL,h,NULL);
@@ -155,7 +155,7 @@ uint64_t bhwinfo_win_panel_open(uint64_t hidden) {
     if (!hidden || !panel.installed) restore_panel();
     return 1;
 fail:
-    bhwinfo_win_panel_close();
+    bwinfo_win_panel_close();
     return 0;
 }
 
@@ -169,7 +169,7 @@ static void set_utf8(HWND control, const uint8_t *bytes, size_t len) {
     free(wide);
 }
 
-void bhwinfo_win_panel_show(const uint8_t *summary, size_t summary_len,
+void bwinfo_win_panel_show(const uint8_t *summary, size_t summary_len,
                             const uint8_t *body, size_t body_len, uint64_t flags) {
     panel.paused = (flags & 8) != 0;
     SetWindowTextW(panel.buttons[PAUSE], panel.paused ? L"Resume" : L"Pause");
@@ -180,7 +180,7 @@ void bhwinfo_win_panel_show(const uint8_t *summary, size_t summary_len,
         panel.icon.uFlags = NIF_TIP;
         if (active & ~panel.alerts) {
             panel.icon.uFlags |= NIF_INFO;
-            lstrcpynW(panel.icon.szInfoTitle,L"bhwinfo  /  Limit reached",ARRAYSIZE(panel.icon.szInfoTitle));
+            lstrcpynW(panel.icon.szInfoTitle,L"BWinfo  /  Limit reached",ARRAYSIZE(panel.icon.szInfoTitle));
             lstrcpynW(panel.icon.szInfo,panel.icon.szTip,ARRAYSIZE(panel.icon.szInfo));
             panel.icon.dwInfoFlags = NIIF_WARNING;
         }
@@ -200,7 +200,7 @@ void bhwinfo_win_panel_show(const uint8_t *summary, size_t summary_len,
     }
 }
 
-uint64_t bhwinfo_win_panel_poll(uint64_t ms) {
+uint64_t bwinfo_win_panel_poll(uint64_t ms) {
     ULONGLONG deadline = GetTickCount64() + ms;
     MSG msg;
     while (!panel.action) {

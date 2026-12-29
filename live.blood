@@ -1,4 +1,4 @@
-namespace bhwinfo
+namespace bwinfo
 
 @derive(Copy)
 struct CpuTicks {

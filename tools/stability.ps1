@@ -1,14 +1,15 @@
 #requires -Version 7.4
 <#
 .SYNOPSIS
-Run a short single-worker CPU and memory check while recording bhwinfo samples.
+Run a short single-worker CPU and memory check while recording bwinfo samples.
 .DESCRIPTION
 Use a trusted packaged executable. See docs/stability.md for limits and replay.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [string]$Bhwinfo,
+    [Alias('Bhwinfo')]
+    [string]$BWinfo,
     [Parameter(Mandatory)]
     [string]$OutputDirectory,
     [ValidateRange(1, 60)]
@@ -22,7 +23,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$binary = (Get-Item -LiteralPath $Bhwinfo).FullName
+$binary = (Get-Item -LiteralPath $BWinfo).FullName
 $directory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 $null = [IO.Directory]::CreateDirectory($directory)
 $run = 'stability-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
@@ -104,7 +105,7 @@ try {
     $writer = [IO.StreamWriter]::new($recording, $false, [Text.UTF8Encoding]::new($false))
     $writer.AutoFlush = $true
     $started = $monitor.Start()
-    if (!$started) { throw 'Could not start bhwinfo.' }
+    if (!$started) { throw 'Could not start bwinfo.' }
     while ($true) {
         if ($duration.Elapsed.TotalSeconds -gt ($Seconds + 8)) { throw 'Worker timeout.' }
         $next = $monitor.StandardOutput.ReadLineAsync()

@@ -1,4 +1,4 @@
-namespace bhwinfo
+namespace bwinfo
 
 @derive(Copy, Eq)
 priv enum OutputMode { Text, Json, Xml, Csv, Ndjson, Html, Diff }
@@ -186,10 +186,10 @@ priv fn parse_args(args: Vec<str>) -> CliConfig {
 }
 
 priv fn help_text() -> str {
-    r#"bhwinfo 0.0.1 - Hardware information utility written in Blood
+    r#"bwinfo 0.1.0 - Hardware information utility written in Blood
 
 USAGE:
-  bhwinfo [OPTIONS]
+  bwinfo [OPTIONS]
 
 OUTPUT:
   -s, --short            Compact summary
@@ -238,11 +238,11 @@ SECTIONS (default: all):
       --power            Batteries and AC adapters
 
 EXAMPLES:
-  bhwinfo --watch 500 --count 120 --alert-temp 85 --csv > session.csv
-  bhwinfo --ndjson --watch 1000 > session.ndjson
-  bhwinfo --html > hardware.html
-  bhwinfo --json > baseline.json
-  bhwinfo --diff baseline.json
+  bwinfo --watch 500 --count 120 --alert-temp 85 --csv > session.csv
+  bwinfo --ndjson --watch 1000 > session.ndjson
+  bwinfo --html > hardware.html
+  bwinfo --json > baseline.json
+  bwinfo --diff baseline.json
 
 MISC:
   -h, --help             Show this help message
@@ -258,14 +258,14 @@ priv fn write_stdout_status(s: str) -> u8 needs { std.sys.Stdio } {
 }
 
 priv fn write_cli_error(msg: str) -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("bhwinfo: $msg")
+    std.sys.Stdio.eprintln("bwinfo: $msg")
     2
 }
 
 priv fn run_cli_native(move cfg: CliConfig, windows: bool) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinProbe } {
     if !cfg.error.is_empty() { return write_cli_error(cfg.error) }
     if cfg.help { return write_stdout_status(help_text()) }
-    if cfg.version { return write_stdout_status("bhwinfo 0.0.1\n") }
+    if cfg.version { return write_stdout_status("bwinfo 0.1.0\n") }
     if !cfg.color_explicit {
         let use_color = (std.sys.Env.var("NO_COLOR") ?? "").is_empty()
         cfg.opts.color = use_color && (!windows || WinProbe.enable_vt() != 0)
@@ -282,7 +282,7 @@ priv fn run_cli_native(move cfg: CliConfig, windows: bool) -> u8 needs { std.sys
 }
 
 pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
-    provide { bhwinfo.WinProbe, ui.WindowHost } {
+    provide { bwinfo.WinProbe, ui.WindowHost } {
         let args = std.os.args()
         let cfg = parse_args(args)
         let windows = std.os.target() is .Windows

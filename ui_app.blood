@@ -1,4 +1,4 @@
-namespace bhwinfo
+namespace bwinfo
 
 priv const HISTORY_CAP: u64 = 28u64
 priv const RAIL_W: f32 = 222.0
@@ -681,7 +681,7 @@ priv fn draw_rail(s: UiState, mut v: ui.View<UiMsg>, p: Pal, theme: ui.tokens.Th
                     line(mut c, pen, 23.0, 17.0, 29.0, 17.0)
                 }
             }
-            v.text("name", "bhwinfo", name)
+            v.text("name", "BWinfo", name)
         }
         hairline_h(mut v, "brand_line", p)
         v.col("nav", ui.Box { gap: 4.0 }) { mut v =>
@@ -1605,7 +1605,7 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
         }
     }
     if opts.panel { return run_windows_panel(mut state, opts.tray) }
-    let sh = ui.Window.open(width, height, "bhwinfo", init_theme, mode)
+    let sh = ui.Window.open(width, height, "BWinfo", init_theme, mode)
     if !sh.is_open() {
         if windows && !replay && !screenshot { return run_windows_panel(mut state, false) }
         return 2u8
@@ -1644,7 +1644,7 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
             let _ = sh.present_offscreen(mut scene, kind, false)
             let saved = sh.screenshot(opts.screenshot_path)
             if !saved {
-                std.sys.Stdio.eprintln("bhwinfo: failed to save screenshot")
+                std.sys.Stdio.eprintln("bwinfo: failed to save screenshot")
                 return 1u8
             }
             return 0u8

@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>bhwinfo · Monitor comparison</title>
+<title>BWinfo · Monitor comparison</title>
 <style>
 :root{color-scheme:dark;--paper:#0b0b0f;--ink:#f7f6ef;--muted:#b4b3bc;--line:#303036;--red:#ff5348;--bar:#74747f}
 *{box-sizing:border-box}
@@ -46,20 +46,20 @@ footer{max-width:none;margin-top:42px;border-top:1px solid var(--line);border-bo
 @media(max-width:550px){.kicker{font-size:10px}header strong{font-size:20px}.grid{gap:32px}}
 @media print{html{--ink:#080809;--muted:#303034;--paper:white;--red:#b31c16;color-scheme:light}details,.actions{display:none}*{print-color-adjust:exact}article{break-inside:avoid}}
 </style>
-<header><strong><i></i>bhwinfo</strong><span class="kicker">Performance report</span></header>
+<header><strong><i></i>BWinfo</strong><span class="kicker">Performance report</span></header>
 <main>
 <h1>Inside the numbers.</h1>
-<p>Two measurements from the x64 preview. Bring your own Windows trials to compare CPU use, memory and log timing on the same machine.</p>
+<p>The Windows file size comes from the 0.1.0 release candidate. The Linux timings come from the original 0.0.1 probe benchmark. Bring your own Windows trials to compare CPU use, memory and log timing on the same machine.</p>
 <section class="grid" aria-label="Release measurements">
  <article>
   <small>01 &nbsp; Windows x64 · EXE size</small>
-  <div class="metric">79.19% <em>smaller</em></div>
+  <div class="metric">76.77% <em>smaller</em></div>
   <div class="pair">HWiNFO64 8.70 <b>12.69 MB</b></div><div class="bar"><span style="--w:100%"></span></div>
-  <div class="pair">bhwinfo 0.0.1 <b>2.64 MB</b></div><div class="bar app"><span style="--w:20.808%"></span></div>
-  <p>12,694,504 vs. 2,641,408 bytes. This compares two portable executables with different feature sets. Installed size, RAM use and speed are separate metrics.</p>
+  <div class="pair">BWinfo 0.1.0 <b>2.95 MB</b></div><div class="bar app"><span style="--w:23.231%"></span></div>
+  <p>12,694,504 vs. 2,949,120 bytes. This compares two portable executables with different feature sets. Installed size, RAM use and speed are separate metrics.</p>
  </article>
  <article>
-  <small>02 &nbsp; Linux VM · bhwinfo only</small>
+  <small>02 &nbsp; Linux VM · BWinfo only</small>
   <div class="metric">4.40× <em>refresh speed</em></div>
   <div class="pair">Full inventory scan <b>1.897 ms</b></div><div class="bar"><span style="--w:100%"></span></div>
   <div class="pair">Cached inventory <b>0.431 ms</b></div><div class="bar app"><span style="--w:22.704%"></span></div>
@@ -82,12 +82,12 @@ footer{max-width:none;margin-top:42px;border-top:1px solid var(--line);border-bo
  <ol><li>Open one monitor at a time. Match polling rates and sensor coverage. Turn off shared-memory input and use the same power plan, window size and workload.</li>
  <li>From the extracted folder, run the command for the active monitor in PowerShell. Switch to the other monitor for the next run. Each trial includes a 15-second warm-up and 60 seconds of sampling.</li></ol>
  <pre><code>.\tools\compare-windows.ps1 -Application HWiNFO64 -ConfiguredMs 1000 | Set-Content -Encoding UTF8 hwinfo-1.json
-.\tools\compare-windows.ps1 -Application bhwinfo -ConfiguredMs 1000 | Set-Content -Encoding UTF8 bhwinfo-1.json</code></pre>
+.\tools\compare-windows.ps1 -Application bwinfo -ConfiguredMs 1000 | Set-Content -Encoding UTF8 bwinfo-1.json</code></pre>
  <p>Repeat at least three times per app with fresh filenames. Select all trial files together. For log intervals, use a separate batch of measurements collected with <code>-SensorLog</code>. See <code>docs/coverage.md</code> for details.</p>
  </details>
 </section>
 </main>
-<footer><span>bhwinfo &nbsp; / &nbsp; 0.0.1</span><span>Offline report &nbsp; · &nbsp; Windows x64 preview</span></footer>
+<footer><span>BWinfo &nbsp; / &nbsp; 0.1.0</span><span>Offline report &nbsp; · &nbsp; Windows x64 preview</span></footer>
 <script>
 "use strict";
 const id=name=>document.getElementById(name);
@@ -99,7 +99,7 @@ const median=values=>{
 };
 const number=x=>Number.isFinite(x)&&x>=0;
 const check=(ok,message)=>{if(!ok) throw new Error(message)};
-const names=["HWiNFO64","bhwinfo"];
+const names=["HWiNFO64","bwinfo"];
 function analyze(rows){
   const source=rows[0].source;
   const proc=source==="process-counters";
@@ -167,7 +167,7 @@ function render(trials){
       card.append(row,bar);
     }
     const change=a===0?"":Math.abs((b/a-1)*100).toFixed(1);
-    const diff=a===0?"":change==="0.0"?"No difference at 0.1% precision. ":"bhwinfo was "+change+"% "+(b>a?"higher":"lower")+". ";
+    const diff=a===0?"":change==="0.0"?"No difference at 0.1% precision. ":"bwinfo was "+change+"% "+(b>a?"higher":"lower")+". ";
     card.append(element("p",diff+m.help));
     id("results").append(card);
   }

@@ -1,4 +1,4 @@
-namespace bhwinfo
+namespace bwinfo
 
 @derive(std.Json)
 priv struct MonitorAlert {
@@ -142,7 +142,7 @@ priv fn run_monitor(cfg: CliConfig, move report: HwReport, windows: bool) -> u8 
                 return write_cli_error("unable to read ${cfg.baseline_path}")
             }
             let .Some(before) = (try std.json.decode<HwReport>(raw)).ok() else {
-                return write_cli_error("expected a bhwinfo --json snapshot in ${cfg.baseline_path}")
+                return write_cli_error("expected a bwinfo --json snapshot in ${cfg.baseline_path}")
             }
             diff_hardware(before, report, cfg.opts)
         } else {
@@ -152,7 +152,7 @@ priv fn run_monitor(cfg: CliConfig, move report: HwReport, windows: bool) -> u8 
             // A reader opening the path always sees either the old or the new complete report.
             let snapshot = std.json.encode(report)
             if (try std.sys.Fs.write_atomic(cfg.publish_path, snapshot)).is_err() {
-                std.sys.Stdio.eprintln("bhwinfo: could not publish ${cfg.publish_path}")
+                std.sys.Stdio.eprintln("bwinfo: could not publish ${cfg.publish_path}")
                 return 1
             }
         }

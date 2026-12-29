@@ -1,31 +1,69 @@
-# bhwinfo
+[![BWinfo · Follow every spike · Watch the 28-second launch film](docs/redline/cover.jpg)](https://github.com/hasnaina955/bhwinfo/raw/refs/heads/main/docs/redline/Redline.mp4)
 
-Inspect a machine, watch a workload, and compare hardware across upgrades. bhwinfo is a native [Blood](https://blood-lang.org/) application for Linux and Windows. Its CLI, dashboard, Linux probes, parsers, and tests use Blood. A C bridge calls Windows APIs, hosts the optional Win32 sensor panel, and connects to optional GPU libraries.
+# BWinfo
 
-![Native bhwinfo dashboard with data from a simulated workstation](docs/dashboard.png)
+[![Build and tests](https://github.com/hasnaina955/bhwinfo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hasnaina955/bhwinfo/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/hasnaina955/bhwinfo?color=dc263d&label=download)](https://github.com/hasnaina955/bhwinfo/releases/latest)
+[![Blood 0.0.26](https://img.shields.io/badge/Blood-0.0.26-dc263d)](https://github.com/anomalyco/blood/releases/tag/v0.0.26)
+[![MIT license](https://img.shields.io/badge/license-MIT-555)](LICENSE)
 
-*The screenshot uses a simulated workstation. Actual sensor availability depends on your machine.*
+**A native hardware monitor for Windows and Linux, built with [Blood](https://blood-lang.org/).** Watch live sensors, record a workload, then step through the exact moment a temperature or power reading crossed a limit.
 
-[Watch Redline, the 28-second launch film](docs/redline/Redline.mp4) · [Explore the Bloodshot scene and benchmark data](docs/redline/README.md)
+**[Download bwinfo.exe](https://github.com/hasnaina955/bhwinfo/releases/latest/download/bwinfo.exe)** · [Watch Redline · 28 seconds](https://github.com/hasnaina955/bhwinfo/raw/refs/heads/main/docs/redline/Redline.mp4) · [Hardware coverage](docs/coverage.md) · [CLI](#cli) · [Build from source](#building--testing)
 
-## Try the Windows x64 preview
+## Get BWinfo 0.1.0
 
-The portable `bhwinfo.exe` launches the dashboard on Windows 10 or 11 x64. Run it from an ordinary user account. It uses the Windows Direct3D 12 and DirectWrite libraries. If the graphics host cannot open, bhwinfo tries a Win32 sensor panel. Choose the panel directly on older GPUs or remote desktops.
+| Download | Best for |
+| --- | --- |
+| [Windows x64 EXE](https://github.com/hasnaina955/bhwinfo/releases/download/v0.1.0/bwinfo.exe) | Open the dashboard directly. The single executable includes the C runtime. |
+| [Windows x64 ZIP](https://github.com/hasnaina955/bhwinfo/releases/download/v0.1.0/bwinfo-0.1.0-windows-x86_64.zip) | Try the recording below, run diagnostics or compare two monitors with the bundled PowerShell tools. |
+| [Linux x86-64 tarball](https://github.com/hasnaina955/bhwinfo/releases/download/v0.1.0/bwinfo-0.1.0-linux-x86_64.tar.gz) | Take inventory and log sensors from the terminal. For the desktop, follow the [Linux build instructions](#linux--wsl2-blood-v0026). |
+
+The Windows build is **unsigned** and targets Windows 10 or 11 on an x86-64-v3 CPU (including AVX2). Check `Get-FileHash .\bwinfo.exe -Algorithm SHA256` against the [release checksums](https://github.com/hasnaina955/bhwinfo/releases/download/v0.1.0/SHA256SUMS.txt) before opening it.
+
+## Replay a temperature spike
+
+Extract the Windows ZIP and open PowerShell in the folder containing `bwinfo.exe`. Start the included 44-sample recording on the Alerts page.
 
 ```powershell
-.\bhwinfo.exe --panel
-.\bhwinfo.exe --tray
-.\bhwinfo.exe --overlay
-.\bhwinfo.exe --cli --json
+.\bwinfo.exe --replay example.ndjson --tab 5
+```
+
+Watch the GPU junction cross **85 °C twice** and peak at **93 °C**. Press **Space** to pause, **N** to advance one sample, and **R** to rewind. Switch to **Overview** to see how the CPU and RAM behaved at the same moment.
+
+![BWinfo overview with activity graphs and per-core CPU readings from the demo](docs/dashboard.png)
+
+<details>
+<summary>See the sensor table and compact overlay</summary>
+
+![Sensor table with filters, pins and current, minimum, peak and average readings](docs/redline/assets/sensors.png)
+
+<img src="docs/redline/assets/overlay.png" width="480" alt="Compact BWinfo overlay with CPU, GPU, memory and temperature readings">
+
+</details>
+
+The screenshots and [Bloodshot film](docs/redline/README.md) use a simulated workstation. See the [measurements](docs/redline/comparison/README.md) for the Windows executable sizes and the Linux probe benchmark.
+
+## Windows x64
+
+BWinfo was previously named bhwinfo. Existing NDJSON recordings still work.
+
+The portable `bwinfo.exe` launches the dashboard on Windows 10 or 11 x64. Run it from an ordinary user account. It uses the Windows Direct3D 12 and DirectWrite libraries. If the graphics host cannot open, BWinfo tries a Win32 sensor panel. Choose the panel directly on older GPUs or remote desktops.
+
+```powershell
+.\bwinfo.exe --panel
+.\bwinfo.exe --tray
+.\bwinfo.exe --overlay
+.\bwinfo.exe --cli --json
 ```
 
 The panel supports pausing, changing intervals, rescanning, resetting statistics, copying readings and switching to inventory. Minimizing the panel sends it to the notification area. Click the pulse icon to restore the panel or right-click to quit. The tooltip shows the latest readings. A threshold crossing requests a Windows notification, subject to desktop settings.
 
-See [hardware coverage and testing](docs/coverage.md) for supported readings, feature gaps, the optional local API and Windows comparison tools. This preview has been exercised with Wine on Linux. Device-specific validation on real Windows hardware is still needed.
+See [hardware coverage and testing](docs/coverage.md) for supported readings, feature gaps, the optional local API and Windows comparison tools. The Windows release job checks the CLI and opens and closes the native sensor panel on a GitHub-hosted Windows runner. Device-specific readings still need verification on physical hardware.
 
 ## Desktop
 
-Run `bhwinfo --ui` for the full dashboard or `bhwinfo --overlay` for the compact CPU, GPU, RAM, and temperature monitor. The compact view requests a floating window where supported by the desktop. Windows opens the dashboard by default. Use `--cli` to force terminal output.
+Run `bwinfo --ui` for the full dashboard or `bwinfo --overlay` for the compact CPU, GPU, RAM, and temperature monitor. The compact view requests a floating window where supported by the desktop. Windows opens the dashboard by default. Use `--cli` to force terminal output.
 
 | View | What to do |
 | --- | --- |
@@ -39,10 +77,10 @@ Run `bhwinfo --ui` for the full dashboard or `bhwinfo --overlay` for the compact
 Press **1–6** to change views, **Space** to pause or resume, **I** to cycle between 0.5, 1, 1.5, 3, and 5 seconds, **R** to rescan hardware, and **T** to toggle the theme. Statistics and pins belong to the current session. Use **Reset** to start a fresh measurement window.
 
 ```sh
-bhwinfo --ui --light --tab 1
-bhwinfo --screenshot overview.png
-bhwinfo --tab 5 --screenshot alerts.png
-bhwinfo --overlay --screenshot monitor.png
+bwinfo --ui --light --tab 1
+bwinfo --screenshot overview.png
+bwinfo --tab 5 --screenshot alerts.png
+bwinfo --overlay --screenshot monitor.png
 ```
 
 CLI tab numbers run from 0 to 5 in the order shown above. Screenshots use an offscreen surface. Linux screenshots of the overview, overlay, sensors, and alerts collect a short burst of samples for history and statistics.
@@ -50,13 +88,13 @@ CLI tab numbers run from 0 to 5 in the order shown above. Screenshots use an off
 ## CLI
 
 ```sh
-bhwinfo --short
-bhwinfo --cpu --mem --no-color
-bhwinfo --root /path/to/linux-snapshot --sensors
-bhwinfo --json > baseline.json
-bhwinfo --diff baseline.json
-bhwinfo --html > hardware.html
-bhwinfo --xml > hardware.xml
+bwinfo --short
+bwinfo --cpu --mem --no-color
+bwinfo --root /path/to/linux-snapshot --sensors
+bwinfo --json > baseline.json
+bwinfo --diff baseline.json
+bwinfo --html > hardware.html
+bwinfo --xml > hardware.xml
 ```
 
 `--json` and `--xml` include all nine sections. The standalone HTML report supports search. Inventory comparisons skip changing measurements such as load, usage, and transfer counters. Use `--root` with a directory containing a captured Linux filesystem tree, including `proc/`, `sys/`, and `etc/`.
@@ -64,10 +102,10 @@ bhwinfo --xml > hardware.xml
 ### Watch and export
 
 ```sh
-bhwinfo --watch 500 --count 120 --csv > session.csv
-bhwinfo --watch 1000 --ndjson --alert-temp 85 --alert-memory 90 > timeline.ndjson
-bhwinfo --watch 1000 --sensors --above gpu-power=250 --below hwmon-fan@hwmon0/fan1=600
-bhwinfo --watch 1000 --mem --publish current.json
+bwinfo --watch 500 --count 120 --csv > session.csv
+bwinfo --watch 1000 --ndjson --alert-temp 85 --alert-memory 90 > timeline.ndjson
+bwinfo --watch 1000 --sensors --above gpu-power=250 --below hwmon-fan@hwmon0/fan1=600
+bwinfo --watch 1000 --mem --publish current.json
 ```
 
 - `--watch` takes milliseconds, from 100 through 86400000. Stop with Ctrl+C or supply a positive `--count`. Setting only a count uses a one-second interval. Linux CPU usage and transfer rates start after two counter samples.
@@ -81,9 +119,9 @@ bhwinfo --watch 1000 --mem --publish current.json
 Capture a workload and review it later, including on a different machine.
 
 ```sh
-bhwinfo --watch 500 --count 120 --ndjson > session.ndjson
-bhwinfo --replay session.ndjson
-bhwinfo --replay session.ndjson --tab 5 --screenshot peaks.png
+bwinfo --watch 500 --count 120 --ndjson > session.ndjson
+bwinfo --replay session.ndjson
+bwinfo --replay session.ndjson --tab 5 --screenshot peaks.png
 ```
 
 Replay advances one sample per selected interval. Use **Space** to pause, **N** to advance one sample, and **R** to rewind and reset statistics. Playback stops on the last sample. Press Play to start again. Replay recalculates dashboard alerts with the current UI limits. The original CLI alerts remain in the NDJSON. A replay screenshot summarizes the entire recording at its last sample.
@@ -100,7 +138,9 @@ Readings depend on drivers, permissions, and virtualization. A VM or WSL guest m
 
 ## Building & Testing
 
-`package.blood` declares `ui` and `ui.tokens` as workspace dependencies (not fetched from a registry), so build inside a Blood workspace that includes `anomalyco/blood`'s UI packages alongside `bhwinfo/`.
+The CLI, dashboard, Linux probes, parsers and tests are written in Blood. A C bridge calls Windows APIs, hosts the Win32 sensor panel and connects to optional GPU libraries.
+
+`package.blood` declares `ui` and `ui.tokens` as workspace dependencies (not fetched from a registry), so build inside a Blood workspace that includes `anomalyco/blood`'s UI packages alongside `bwinfo/`.
 
 ### Linux / WSL2 (Blood v0.0.26)
 
@@ -110,11 +150,11 @@ git clone --depth=1 --filter=blob:none --sparse --branch v0.0.26 \
 git -C /tmp/blood-pkgs sparse-checkout set \
   pkg/abi pkg/color pkg/gpu pkg/motion pkg/verify pkg/ui
 
-mkdir -p /tmp/bhwinfo-ws
-cp -r /tmp/blood-pkgs/pkg /tmp/bhwinfo-ws/pkg
-cp -r . /tmp/bhwinfo-ws/bhwinfo
+mkdir -p /tmp/bwinfo-ws
+cp -r /tmp/blood-pkgs/pkg /tmp/bwinfo-ws/pkg
+cp -r . /tmp/bwinfo-ws/bwinfo
 
-cat > /tmp/bhwinfo-ws/workspace.blood <<'EOF'
+cat > /tmp/bwinfo-ws/workspace.blood <<'EOF'
 Workspace {
     members: [
         "pkg/abi",
@@ -128,17 +168,17 @@ Workspace {
         "pkg/ui/handoff",
         "pkg/ui/render_plan",
         "pkg/ui/tokens",
-        "bhwinfo",
+        "bwinfo",
     ]
 }
 EOF
 
-cd /tmp/bhwinfo-ws
-blood check bhwinfo
-blood test bhwinfo
-blood lint bhwinfo
+cd /tmp/bwinfo-ws
+blood check bwinfo
+blood test bwinfo
+blood lint bwinfo
 mkdir -p bin
-blood build bhwinfo.main -o ./bin/bhwinfo
+blood build bwinfo.main -o ./bin/bwinfo
 ```
 
 On Blood `v0.0.23`, only `pkg/abi` and `pkg/ui` (plus `pkg/ui/{authority,doc,handoff,render_plan,tokens}`) are required in `workspace.blood`.
@@ -151,17 +191,27 @@ Prepare the same Blood v0.0.26 workspace as above. On Debian 13 install Clang 19
 
 ```sh
 sudo apt-get install clang-19 lld-19 mingw-w64-x86-64-dev gcc-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
-blood check bhwinfo
-blood test bhwinfo
-blood lint bhwinfo
-./bhwinfo/tools/build-windows.sh ./bin/bhwinfo.exe
+blood check bwinfo
+blood test bwinfo
+blood lint bwinfo
+./bwinfo/tools/build-windows.sh ./bin/bwinfo.exe
 ```
 
-The script emits Windows MSVC-targeted LLVM IR, compiles the Blood UI host, application bridge and resources, and links a PE32+ console application with a desktop entry path. Windows charging, storage and GPU capabilities depend on driver support. Override `LLVM_BIN`, `MINGW_SYSROOT` and `MINGW_GCC_LIB` for locally extracted toolchains. The output is unsigned. Use `tools/smoke-windows.ps1` with PowerShell 7 to check the CLI on a Windows machine.
+The script emits Windows MSVC-targeted LLVM IR, compiles the Blood UI host, application bridge and resources, and links a PE32+ console application with a desktop entry path. Windows charging, storage and GPU capabilities depend on driver support. Override `LLVM_BIN`, `MINGW_SYSROOT` and `MINGW_GCC_LIB` for locally extracted toolchains. The output is unsigned. From an extracted Windows ZIP, use `pwsh -NoProfile -File .\tools\smoke-windows.ps1 -Panel` to check the CLI and sensor panel. Omit `-Panel` for CLI-only checks.
+
+### Running the release checks
+
+Pushing a `release/**` branch runs the Linux build, the Blood test suite and the Windows build and smoke tests without publishing. The Release workflow also accepts a manual run with the tag left blank. Publishing requires a pushed version tag matching `package.blood` or a manual run with an existing tag. The release contains the Linux tarball, Windows ZIP, standalone Windows EXE and SHA-256 checksums.
 
 ### Measuring Linux polling cost
 
 With Blood and Clang on your PATH, run `./tools/benchmark.sh` from the source directory. The script builds an isolated Blood benchmark using the same probe sources and optimization level 2. After a warm-up it reports 100-sample median and 95th-percentile times in nanoseconds for a full hardware scan, a monitored refresh, and memory-only discovery. Measurements exclude process startup, output formatting, rendering, and the wait between UI samples. Device count, kernel drivers and host load affect the results.
+
+## Support and contributions
+
+[Report a problem or request hardware support](https://github.com/hasnaina955/bhwinfo/issues/new/choose). Include your BWinfo version, OS, device model and steps to reproduce. Remove hostnames, serial numbers, addresses and device identifiers before sharing reports.
+
+For a code change, run the Blood checks above and include a small test or a sanitized fixture when possible. For a platform-specific change, tell reviewers which hardware or VM you used and which checks you ran.
 
 ## License
 

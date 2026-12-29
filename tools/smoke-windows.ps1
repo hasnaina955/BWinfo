@@ -4,14 +4,17 @@ Runs a local functional check with ordinary user privileges. No devices are
 modified. The only files written are temporary captures in a private subfolder.
 #>
 [CmdletBinding()]
-param([string] $Exe = (Join-Path $PSScriptRoot '..' 'bhwinfo.exe'))
+param(
+    [string] $Exe = (Join-Path $PSScriptRoot '..' 'bwinfo.exe'),
+    [switch] $Panel
+)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path -LiteralPath $Exe).ProviderPath
-$dir = Join-Path ([IO.Path]::GetTempPath()) ('bhwinfo-test-' + [guid]::NewGuid().ToString('N'))
+$dir = Join-Path ([IO.Path]::GetTempPath()) ('bwinfo-test-' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($dir)
 
-function Invoke-BhwinfoCheck([string[]] $Options, [int] $Expected = 0) {
+function Invoke-BWinfoCheck([string[]] $Options, [int] $Expected = 0) {
     $run = [Diagnostics.Process]::new()
     $run.StartInfo.FileName = $Exe
     $run.StartInfo.UseShellExecute = $false
@@ -34,27 +37,51 @@ function Invoke-BhwinfoCheck([string[]] $Options, [int] $Expected = 0) {
 }
 
 try {
-    $version = (Invoke-BhwinfoCheck @('--version')).Trim()
-    if ($version -notmatch '^bhwinfo ') { throw 'Unexpected version output.' }
-    $null = Invoke-BhwinfoCheck @('--bad-option') 2
-    $json = Invoke-BhwinfoCheck @('--json')
+    $version = (Invoke-BWinfoCheck @('--version')).Trim()
+    if ($version -notmatch '^bwinfo ') { throw 'Unexpected version output.' }
+    $null = Invoke-BWinfoCheck @('--bad-option') 2
+    $json = Invoke-BWinfoCheck @('--json')
     $report = $json | ConvertFrom-Json
     foreach ($key in 'system','cpu','memory','network','disks','power','sensors','usb','pci') {
         if ($null -eq $report.PSObject.Properties[$key]) { throw "Missing section $key" }
     }
     if ($report.cpu.logical_threads -lt 1 -or $report.memory.total_kb -lt 1) { throw 'CPU or memory unavailable.' }
     $file = Join-Path $dir 'latest.json'
-    $lines = (Invoke-BhwinfoCheck @('--ndjson','--watch','125','--count','2','--publish',$file)).Trim() -split '\r?\n'
+    $lines = (Invoke-BWinfoCheck @('--ndjson','--watch','125','--count','2','--publish',$file)).Trim() -split '\r?\n'
     if ($lines.Count -ne 2) { throw 'Expected two NDJSON reports.' }
     $last = $lines[1] | ConvertFrom-Json
     $snapshot = [IO.File]::ReadAllText($file) | ConvertFrom-Json
     if ($last.sample -ne 2 -or $snapshot.memory.used_kb -ne $last.report.memory.used_kb) { throw 'Snapshot mismatch.' }
-    $null = Invoke-BhwinfoCheck @('--diff',$file)
-    $csv = @(Invoke-BhwinfoCheck @('--csv','--mem') | ConvertFrom-Csv)
+    $null = Invoke-BWinfoCheck @('--diff',$file)
+    $csv = @(Invoke-BWinfoCheck @('--csv','--mem') | ConvertFrom-Csv)
     if ($csv.Count -lt 1) { throw 'No memory CSV rows.' }
-    [xml] $xml = Invoke-BhwinfoCheck @('--xml')
+    [xml] $xml = Invoke-BWinfoCheck @('--xml')
     if (!$xml.DocumentElement) { throw 'XML document missing.' }
-    if ((Invoke-BhwinfoCheck @('--html')) -notmatch '<html') { throw 'HTML document missing.' }
+    if ((Invoke-BWinfoCheck @('--html')) -notmatch '<html') { throw 'HTML document missing.' }
+    # Use a low threshold to exercise alert exit status and alert reporting.
+    $alerts = (Invoke-BWinfoCheck @('--ndjson','--watch','125','--count','2','--alert-memory','1') 3).Trim() -split '\r?\n'
+    if ($alerts.Count -ne 2 -or !(($alerts[0] | ConvertFrom-Json).alerts.Count)) { throw 'Missing memory alert.' }
+    if ($Panel) {
+        if (!$IsWindows) { throw 'The sensor panel requires Windows.' }
+        $window = Start-Process -FilePath $Exe -ArgumentList '--panel' -PassThru
+        try {
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            do {
+                Start-Sleep -Milliseconds 250
+                $window.Refresh()
+                if ($window.HasExited) { throw "Panel exited during startup ($($window.ExitCode))." }
+            } until ($window.MainWindowTitle -like '*Sensor panel*' -or $timer.Elapsed.TotalSeconds -gt 45)
+            if ($window.MainWindowTitle -notlike '*Sensor panel*') { throw 'Sensor panel did not open.' }
+            Start-Sleep -Seconds 2
+            $window.Refresh()
+            if (!$window.Responding -or !$window.CloseMainWindow()) { throw 'Panel stopped responding.' }
+            if (!$window.WaitForExit(15000) -or $window.ExitCode -ne 0) { throw 'Panel failed to shut down cleanly.' }
+            Write-Host 'Win32 sensor panel opened, responded and closed cleanly.'
+        } finally {
+            if (!$window.HasExited) { $window.Kill() }
+            $window.Dispose()
+        }
+    }
     [pscustomobject]@{
         Outcome = 'PASS'
         Build = $version

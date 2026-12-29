@@ -1,4 +1,4 @@
-namespace bhwinfo
+namespace bwinfo
 
 // Device labels and descriptions are external input. Keep spreadsheet formulas
 // inert, while allowing genuine negative numeric values such as temperatures.

@@ -17,12 +17,12 @@
     "sha256": "8ec6b6363144996c0c8a2a0bd20214bea3767668af288a9e46e767fc776f0d8d",
     "file_version": "8.70-6150"
   },
-  "bhwinfo": {
-    "name": "bhwinfo.exe",
+  "bwinfo": {
+    "name": "bwinfo.exe",
     "machine": "AMD64",
-    "bytes": 2641408,
-    "MiB": 2.519,
-    "sha256": "efb3cb97ca5e44c7c883afe2457637d912f8269f93d16d79e2acf5660c472edb"
+    "bytes": 2949120,
+    "MiB": 2.8125,
+    "sha256": "1411d393e22df60b12363815c5944bd9c014cadc0f8459256d5604c36299012f"
   },
-  "bhwinfo_percent_fewer_exe_bytes": 79.19
+  "bwinfo_percent_fewer_exe_bytes": 76.77
 }

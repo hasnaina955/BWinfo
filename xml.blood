@@ -1,4 +1,4 @@
-namespace bhwinfo
+namespace bwinfo
 
 // Only literal schema names reach the tag position. Device strings are XML 1.0 text.
 priv fn xml_field(mut b: std.text.Builder, tag: str, value: str) {
@@ -21,6 +21,7 @@ priv fn xml_field(mut b: std.text.Builder, tag: str, value: str) {
 
 /// The nine inventory sections match the JSON names, including zero-entry collections.
 pub fn render_xml(r: HwReport) -> str {
+    // Retain the original XML root for existing sensor report consumers.
     let b = std.text.Builder.from_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<bhwinfo>\n")
     b.push_str("  <system>")
     xml_field(mut b, "hostname", r.system.hostname)

@@ -9,7 +9,7 @@ See docs/coverage.md for the matched-run protocol. Output is JSON on stdout.
 [CmdletBinding(DefaultParameterSetName = 'Process')]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('bhwinfo', 'HWiNFO64')]
+    [ValidateSet('bwinfo', 'HWiNFO64')]
     [string]$Application,
 
     [Parameter(Mandatory)]
@@ -67,10 +67,10 @@ function Measure-LogCadence {
         while (!$reader.EndOfData) {
             $fields = $reader.ReadFields()
             if ($fields.Count -lt 2) { throw 'Expected two timestamp or index columns.' }
-            if ($Application -eq 'bhwinfo') {
+            if ($Application -eq 'bwinfo') {
                 $stamp = [DateTimeOffset]::Parse($fields[0], $culture).UtcDateTime
                 $sample = [long]$fields[1]
-                # All metrics in a bhwinfo sample share one timestamp and index.
+                # All metrics in a bwinfo sample share one timestamp and index.
                 if ($sample -eq $lastSample -and $stamp -eq $last) { continue }
                 if ($sample -le $lastSample) { throw 'Sample sequence restarted or is out of order.' }
                 $lastSample = $sample
@@ -106,7 +106,7 @@ function Measure-MonitorProcess {
     if (@($targets).Count -ne 1) { throw 'Select one running process with -ProcessId.' }
     $process = @($targets)[0]
     if ($process.ProcessName -ne $Application) { throw 'The process name does not match -Application.' }
-    $peer = if ($Application -eq 'bhwinfo') { 'HWiNFO64' } else { 'bhwinfo' }
+    $peer = if ($Application -eq 'bwinfo') { 'HWiNFO64' } else { 'bwinfo' }
     if (Get-Process -Name $peer -ErrorAction SilentlyContinue) {
         Write-Warning 'Both monitors are running. For independent trials, run only the target monitor.'
     }

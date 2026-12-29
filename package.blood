@@ -1,13 +1,13 @@
 Package {
-    name: "bhwinfo"
-    version: "0.0.1"
-    entry: "bhwinfo.main"
+    name: "bwinfo"
+    version: "0.1.0"
+    entry: "bwinfo.main"
     deps: [
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "ui.tokens" }
     ]
     ffi: .Some { value: Ffi {
-        symbols: ["bhwinfo_win_*"]
+        symbols: ["bwinfo_win_*"]
         linux: Link {
             c_sources: ["win_probe_stubs.c"]
         }
