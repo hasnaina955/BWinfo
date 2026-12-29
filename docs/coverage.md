@@ -79,3 +79,25 @@ Save each JSON result in UTF-8. Open [compare.html](../tools/compare.html) local
 ### File size
 
 Compare the byte lengths of the individual Windows x64 executable files. HWiNFO64.exe 8.70-6150 measured **12,694,504 bytes** inside the official portable ZIP. The complete ZIP bundles three architectures. Executable size alone gives no estimate of memory use, speed or total installed footprint. [Official download page](https://www.hwinfo.com/download/) · [Measured archive](https://www.hwinfo.com/files/hwi_870.zip)
+
+### Startup and idle memory on Windows
+
+Extract the Windows ZIP to its own folder, close both monitors (including tray icons), and use an ordinary PowerShell window in that folder. Keep Windows scaling, power plan and desktop workload fixed. Leave each window visible, avoid moving the mouse over it, and keep the 1,500 ms BWinfo default interval. The script starts and closes only its own BWinfo processes.
+
+```powershell
+.\tools\benchmark-windows.ps1
+```
+
+This runs three launches of the dashboard and three of the native sensor panel. Only the last launch of each view gets the 15-second warm-up and 60-second idle capture. To test an older EXE, use the new scripts with `-Exe C:\path\to\old\bwinfo.exe` in a separate directory. To check growth, use `-Mode Dashboard -Launches 1 -Seconds 600`. On a machine where Direct3D is unavailable, use `-Mode Panel`.
+
+With BWinfo closed, start HWiNFO64 in Sensors-only mode. Set its global polling period to 1,500 ms, disable logging and shared memory, and use comparable sensor groups. Leave the sensors visible and run
+
+```powershell
+.\tools\benchmark-windows.ps1 -Mode HWiNFO
+```
+
+Review the three JSON files before sharing. They contain timings, OS version, logical processor count, executable metadata and process counters. They omit sensor values, hostnames and hardware identifiers. Repeat and alternate the order for a formal comparison. Use separate pairs for the dashboard and panel in the offline viewer.
+
+- `windowMs` measures process start to the first observed main window, sampled about every 10 ms. `populatedMs` measures the first populated dashboard presentation or panel update. The signal can arrive before the observer discovers the window. Older versions have no signal. HWiNFO is measured while running, with no startup claim.
+- Keep the first launch separate from repeat launches. Windows file, shader and antivirus caches affect both. A first trial is not necessarily a cold boot.
+- `workingSetBytes` includes shared resident pages. `privateBytes` measures private commit. `finalPrivateWorkingSetBytes` is one resident private reading from Windows performance counters when available. CPU percentages refer to one logical processor. Do not compare different memory counters or infer RAM consumption from EXE size.

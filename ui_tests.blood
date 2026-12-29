@@ -86,3 +86,15 @@ test "drive capacity excludes partitions and virtual volumes while retaining the
         assert total == 2097152 && largest == 4194304
     }
 }
+
+test "first Windows inventory populates readings once without a placeholder sample" {
+    let state = dashboard_state(empty_hw_report(), 1, true)
+    state.starting = true
+    let report = empty_hw_report()
+    report.sensors = [SensorInfo { name: "cpu", kind: "cpu-load", label: "CPU", value: "96%" }]
+    assert state.cpu_hist.is_empty() && state.mem_hist.is_empty()
+    finish_inventory(mut state, move report)
+    assert !state.starting && state.tab == 1 && state.light
+    assert state.cpu_hist.len() == 1 && state.mem_hist.len() == 1
+    assert state.cpu_measured && state.spikes[1] == 1
+}

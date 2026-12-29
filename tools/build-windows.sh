@@ -35,7 +35,7 @@ printf '%s\0' "$tmp"/ir/*.ll | xargs -0 -n1 -P"${BLOOD_JOBS:-3}" bash -c '
 ' _
 objdir="$tmp/obj"
 win=(--target=x86_64-w64-windows-gnu --sysroot="$sdk")
-ui=(-Ipkg/ui -Ipkg/ui/mac -Ipkg/ui/win -std=c23 -DWIN32_LEAN_AND_MEAN -DNOMINMAX
+ui=(-include "$project/tools/windows-ui.h" -Ipkg/ui -Ipkg/ui/mac -Ipkg/ui/win -std=c23 -DWIN32_LEAN_AND_MEAN -DNOMINMAX
     -DCOBJMACROS -D_UNICODE -DUNICODE -D_WIN32_WINNT=0x0A00 -Wno-cpp
     -Wno-cast-function-type-mismatch -ffunction-sections -fdata-sections -O2)
 for file in pkg/ui/linux/wayland_stubs.c pkg/ui/win/{text_win,d3d12_win,uia_win,shell_win}.c; do
@@ -46,7 +46,7 @@ clang "${win[@]}" -ffunction-sections -Os -c "$project/win_panel.c" -o "$objdir/
 clang "${win[@]}" -c "$project/tools/mingw-runtime.s" -o "$objdir/runtime.obj"
 (cd "$project/assets" && x86_64-w64-mingw32-windres --preprocessor=cat -i bwinfo.rc -O coff -o "$objdir/assets.obj")
 # Resolve DwmFlush from dwmapi before the legacy dcomp import library.
-clang "${win[@]}" -fuse-ld=lld -L"$gcc_lib" -Wl,--stack,16777216 \
+clang "${win[@]}" -fuse-ld=lld -mwindows -Wl,-e,mainCRTStartup -L"$gcc_lib" -Wl,--stack,16777216 \
     -Wl,--gc-sections,--no-insert-timestamp,--dynamicbase,--nxcompat,--high-entropy-va \
     -s -static -o "$tmp/bwinfo.exe" "$objdir"/*.obj "$tmp"/blood-obj/*.obj \
     -ladvapi32 -liphlpapi -lsetupapi -lpsapi -lpdh -ld3d12 -ldxgi -ldwrite -ldwmapi -ldcomp \

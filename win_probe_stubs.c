@@ -23,9 +23,11 @@ uint64_t bwinfo_win_enable_vt(void) {
     return 1;
 }
 
-void bwinfo_win_pause_if_standalone(void) {}
-
-void bwinfo_win_detach_console_if_standalone(void) {}
+void bwinfo_win_signal_ready(void) {}
+void bwinfo_win_attach_parent_console(void) {}
+uint64_t bwinfo_win_start_inventory(void) { return 0; }
+uint64_t bwinfo_win_inventory_ready(void) { return 1; }
+void bwinfo_win_close_inventory(void) {}
 
 uint64_t bwinfo_win_panel_open(uint64_t hidden) { (void)hidden; return 0; }
 void bwinfo_win_panel_show(const uint8_t *summary, size_t summary_len,

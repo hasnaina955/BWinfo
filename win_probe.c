@@ -23,6 +23,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <process.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
@@ -860,18 +861,28 @@ static uint64_t ft_to_u64(FILETIME ft) {
     return ((uint64_t)ft.dwHighDateTime << 32) | (uint64_t)ft.dwLowDateTime;
 }
 
+static int has_prev = 0;
+static uint64_t prev_idle = 0, prev_kern = 0, prev_user = 0;
+
+// Use time spent enumerating hardware as the first CPU measurement window.
+static void prime_cpu_load(void) {
+    FILETIME fi, fk, fu;
+    if (!has_prev && GetSystemTimes(&fi, &fk, &fu)) {
+        prev_idle = ft_to_u64(fi);
+        prev_kern = ft_to_u64(fk);
+        prev_user = ft_to_u64(fu);
+        has_prev = 1;
+    }
+}
+
 static int sample_cpu_load_pct(double *out_pct) {
-    static int has_prev = 0;
-    static uint64_t prev_idle = 0, prev_kern = 0, prev_user = 0;
     FILETIME fi, fk, fu;
     if (!GetSystemTimes(&fi, &fk, &fu)) return 0;
     uint64_t idle = ft_to_u64(fi), kern = ft_to_u64(fk), user = ft_to_u64(fu);
     if (!has_prev) {
         prev_idle = idle; prev_kern = kern; prev_user = user;
         has_prev = 1;
-        Sleep(60);
-        if (!GetSystemTimes(&fi, &fk, &fu)) return 0;
-        idle = ft_to_u64(fi); kern = ft_to_u64(fk); user = ft_to_u64(fu);
+        return 0;
     }
     uint64_t di = idle - prev_idle;
     uint64_t dt = (kern - prev_kern) + (user - prev_user);
@@ -1746,7 +1757,8 @@ static void emit_power(StrBuf *sb) {
     sb_str(sb, "]");
 }
 
-static uint64_t collect_json(uint8_t *buf, size_t len, int live) {
+static StrBuf collect_json(int live) {
+    prime_cpu_load();
     StrBuf sb = {0};
     CpuTopology topology = {0};
     sb_raw(&sb, "{", 1);
@@ -1766,23 +1778,73 @@ static uint64_t collect_json(uint8_t *buf, size_t len, int live) {
     emit_power(&sb);
     sb_raw(&sb, "}", 1);
 
-    uint64_t need = 0;
-    if (!sb.oom && sb.data) {
-        need = (uint64_t)sb.len;
-        if (buf && len >= sb.len) {
-            memcpy(buf, sb.data, sb.len);
-        }
+    return sb;
+}
+
+// One producer at a time. Until the worker has terminated, only that thread
+// touches the sensor caches and initial JSON. Never pass a Blood slice to it.
+static HANDLE first_scan;
+static StrBuf pending;
+static int pending_mode = -1;
+
+static void discard_pending(void) {
+    free(pending.data);
+    memset(&pending, 0, sizeof(pending));
+    pending_mode = -1;
+}
+
+static unsigned __stdcall scan_inventory(void *unused) {
+    (void)unused;
+    pending = collect_json(0);
+    pending_mode = 0;
+    return 0;
+}
+
+uint64_t bwinfo_win_start_inventory(void) {
+    if (first_scan || pending_mode != -1) return 0;
+    first_scan = (HANDLE)_beginthreadex(NULL, 0, scan_inventory, NULL, 0, NULL);
+    return first_scan != NULL;
+}
+
+uint64_t bwinfo_win_inventory_ready(void) {
+    return !first_scan || WaitForSingleObject(first_scan, 0) == WAIT_OBJECT_0;
+}
+
+static void join_inventory(void) {
+    if (!first_scan) return;
+    WaitForSingleObject(first_scan, INFINITE);
+    CloseHandle(first_scan);
+    first_scan = NULL;
+}
+
+void bwinfo_win_close_inventory(void) {
+    join_inventory();
+    discard_pending();
+}
+
+static uint64_t read_sample(uint8_t *buf, size_t len, int live) {
+    join_inventory();
+    if (pending_mode != live) {
+        discard_pending();
+        pending = collect_json(live);
+        pending_mode = live;
     }
-    free(sb.data);
+    size_t need = pending.oom ? 0 : pending.len;
+    // Keep one bounded result on a short-buffer retry. Re-scanning here can
+    // change the data and reset CPU deltas on machines with many devices.
+    if (need && need <= 4194304 && (!buf || len < need)) return need;
+    if (need > 4194304) need = 0;
+    if (need) memcpy(buf, pending.data, need);
+    discard_pending();
     return need;
 }
 
 uint64_t bwinfo_win_probe_json(uint8_t *buf, size_t len) {
-    return collect_json(buf, len, 0);
+    return read_sample(buf, len, 0);
 }
 
 uint64_t bwinfo_win_live_json(uint8_t *buf, size_t len) {
-    return collect_json(buf, len, 1);
+    return read_sample(buf, len, 1);
 }
 
 uint64_t bwinfo_win_enable_vt(void) {
@@ -1795,63 +1857,34 @@ uint64_t bwinfo_win_enable_vt(void) {
     return 0;
 }
 
-void bwinfo_win_pause_if_standalone(void) {
-    HANDLE h_out = GetStdHandle(STD_OUTPUT_HANDLE);
-    HANDLE h_in = GetStdHandle(STD_INPUT_HANDLE);
-    if (h_out == INVALID_HANDLE_VALUE || h_in == INVALID_HANDLE_VALUE) return;
-    DWORD mode_out = 0, mode_in = 0;
-    if (!GetConsoleMode(h_out, &mode_out) || !GetConsoleMode(h_in, &mode_in)) return;
-    DWORD pids[2] = {0, 0};
-    DWORD count = GetConsoleProcessList(pids, 2);
-    if (count == 1) {
-        const char *msg = "\r\nPress Enter to exit...";
-        DWORD written = 0;
-        WriteConsoleA(h_out, msg, (DWORD)strlen(msg), &written, NULL);
-        char ch = 0;
-        DWORD nread = 0;
-        while (ReadConsoleA(h_in, &ch, 1, &nread, NULL) && nread == 1) {
-            if (ch == '\r' || ch == '\n') break;
-        }
-    }
+// GUI-subsystem processes have no console on double-click. CLI invocations
+// can join a parent terminal. Keep redirected stdout and stderr intact.
+void bwinfo_win_attach_parent_console(void) {
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+    int have_out = out && out != INVALID_HANDLE_VALUE && GetFileType(out) != FILE_TYPE_UNKNOWN;
+    int have_err = err && err != INVALID_HANDLE_VALUE && GetFileType(err) != FILE_TYPE_UNKNOWN;
+    if (have_out && have_err) return;
+    if (!AttachConsole(ATTACH_PARENT_PROCESS)) return;
+    if (have_out) SetStdHandle(STD_OUTPUT_HANDLE, out);
+    if (have_err) SetStdHandle(STD_ERROR_HANDLE, err);
 }
 
-void bwinfo_win_detach_console_if_standalone(void) {
-    DWORD pids[2] = {0, 0};
-    DWORD count = GetConsoleProcessList(pids, 2);
-    if (count == 1) {
-        FreeConsole();
+// Benchmarks can time the first populated presentation, independently of
+// window creation. Normal launches allocate no event or timing resources.
+void bwinfo_win_signal_ready(void) {
+    wchar_t name[80];
+    const wchar_t prefix[] = L"Local\\BWinfoReady-";
+    DWORD n = GetEnvironmentVariableW(L"BWINFO_READY_EVENT", name, ARRAYSIZE(name));
+    if (n != ARRAYSIZE(prefix) - 1 + 32 || wcsncmp(name, prefix, ARRAYSIZE(prefix) - 1)) return;
+    if (wcsspn(name + ARRAYSIZE(prefix) - 1, L"0123456789abcdef") != 32) return;
+    HANDLE event = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
+    if (event) {
+        SetEvent(event);
+        CloseHandle(event);
     }
 }
 
 #else
-
-#include <stddef.h>
-#include <stdint.h>
-
-uint64_t bwinfo_win_firmware(uint8_t *buf, size_t len) {
-    (void)buf;
-    (void)len;
-    return 0;
-}
-
-uint64_t bwinfo_win_live_json(uint8_t *buf, size_t len) {
-    (void)buf;
-    (void)len;
-    return 0;
-}
-
-uint64_t bwinfo_win_probe_json(uint8_t *buf, size_t len) {
-    (void)buf;
-    (void)len;
-    return 0;
-}
-
-uint64_t bwinfo_win_enable_vt(void) {
-    return 1;
-}
-
-void bwinfo_win_pause_if_standalone(void) {}
-
-void bwinfo_win_detach_console_if_standalone(void) {}
-
+#include "win_probe_stubs.c"
 #endif

@@ -9,8 +9,11 @@ pub extern service WinProbe {
     fn live_json(mut buf: [u8]) -> u64 = "bwinfo_win_live_json"
     fn firmware(mut buf: [u8]) -> u64 = "bwinfo_win_firmware"
     fn enable_vt() -> u64 = "bwinfo_win_enable_vt"
-    fn pause_if_standalone() = "bwinfo_win_pause_if_standalone"
-    fn detach_console_if_standalone() = "bwinfo_win_detach_console_if_standalone"
+    fn attach_parent_console() = "bwinfo_win_attach_parent_console"
+    fn signal_ready() = "bwinfo_win_signal_ready"
+    fn start_inventory() -> u64 = "bwinfo_win_start_inventory"
+    fn inventory_ready() -> u64 = "bwinfo_win_inventory_ready"
+    fn close_inventory() = "bwinfo_win_close_inventory"
 }
 
 priv fn enrich_pci_names(move report: HwReport) -> HwReport {
@@ -126,7 +129,7 @@ priv fn windows_json(live: bool) -> str needs { WinProbe } {
         if needed <= cap {
             return (try std.text.from_utf8(buf.slice(0, needed))).ok() ?? ""
         }
-        // Device lists can grow between the size probe and the retry.
+        // The Windows bridge holds the exact sample until this retry.
         cap = std.num.max(needed, cap * 2)
     }
     ""

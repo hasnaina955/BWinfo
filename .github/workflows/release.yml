@@ -283,6 +283,7 @@ jobs:
             "-O3", "-std=c23", "-march=x86-64-v3",
             "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS",
             "-fms-runtime-lib=static", "--target=x86_64-pc-windows-msvc",
+            "-include", (Resolve-Path "src/tools/windows-ui.h").Path,
             "-I", $uiRoot,
             "-I", (Join-Path $uiRoot "win"),
             "-I", (Join-Path $uiRoot "mac")
@@ -308,7 +309,7 @@ jobs:
             "synchronization.lib", "bcrypt.lib", "ws2_32.lib",
             "legacy_stdio_definitions.lib", "libcmt.lib", "libucrt.lib", "libvcruntime.lib"
           )
-          & lld-link.exe /NOLOGO /Brepro /SUBSYSTEM:CONSOLE /STACK:16777216 /NODEFAULTLIB:msvcrt `
+          & lld-link.exe /NOLOGO /Brepro /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /STACK:16777216 /NODEFAULTLIB:msvcrt `
             /OPT:REF /OPT:SAFEICF /DEBUG:NONE `
             "/OUT:$outExe" "@$rsp" $resources @winLibs
           if ($LASTEXITCODE -ne 0) { throw "lld-link failed ($LASTEXITCODE)" }
@@ -320,6 +321,9 @@ jobs:
           $magic = [System.BitConverter]::ToUInt16($b, $peOff + 24)
           if ($b[0] -ne 0x4D -or $b[1] -ne 0x5A -or $machine -ne 0x8664 -or $magic -ne 0x020B) {
             throw "Invalid PE32+ x64 image ($outExe)"
+          }
+          if ([BitConverter]::ToUInt16($b, $peOff + 24 + 68) -ne 2) {
+            throw "Windows GUI subsystem required to prevent a console flash."
           }
           $dlls = @(& llvm-readobj.exe --coff-imports $outExe |
             Select-String -Pattern 'Name: (.*)' |
@@ -342,7 +346,8 @@ jobs:
           if ((Get-Item $exe).VersionInfo.FileVersion -ne "$env:VER.0") { throw "Incorrect Windows file version" }
           & $exe --help | Select-Object -First 5
           if ($LASTEXITCODE -ne 0) { throw "--help failed ($LASTEXITCODE)" }
-          & $exe --cli --sys --no-color
+          $sysText = (& $exe --cli --sys --no-color)
+          if (!$sysText) { throw "Empty --sys output" }
           if ($LASTEXITCODE -ne 0) { throw "--cli --sys failed ($LASTEXITCODE)" }
           $jsonText = (& $exe --json) -join "`n"
           if ($LASTEXITCODE -ne 0) { throw "--json failed ($LASTEXITCODE)" }
@@ -350,6 +355,11 @@ jobs:
           if (-not $parsed.system.hostname) { throw "--json missing system.hostname" }
           Write-Host ("JSON smoke OK for host: " + $parsed.system.hostname)
           & .\src\tools\smoke-windows.ps1 -Exe $exe -Panel
+          # The default can select the panel on a VM without a usable D3D12 adapter.
+          # Verify both the launch path and a populated view, not just an HWND.
+          foreach ($mode in @("Default", "Panel")) {
+            & .\src\tools\benchmark-windows.ps1 -Exe $exe -Mode $mode -RequireReady -Launches 2 -WarmupSeconds 2 -Seconds 4 -OutputDirectory $env:RUNNER_TEMP | Format-List
+          }
 
       - name: Package Windows x86_64 zip
         env:

@@ -59,6 +59,7 @@ pub struct UiState {
     auto_refresh: bool = true,
     overlay: bool = false,
     custom_root: bool = false,
+    starting: bool = false,
     position: u64 = 0,
     duration: u64 = 0,
     recorded_at: str = "",
@@ -1438,6 +1439,20 @@ priv fn interval_label(ms: u64) -> str {
 }
 
 priv fn draw_ui(s: UiState, mut v: ui.View<UiMsg>) {
+    if s.starting {
+        let p = blood_pal(s.light)
+        let bg = v.style(ui.Style.plain().with_bg(p.bg))
+        let brand = label_style(mut v, 24.0, ui.FACE_BOLD, p.text)
+        let detail = label_style(mut v, 14.0, ui.FACE_MEDIUM, p.muted)
+        v.col("startup", ui.Box { h: .Fill, style: bg, pad: ui.Insets.xy(28.0, 26.0), gap: 14.0 }) { mut v =>
+            v.row("title", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+                dot(mut v, "pulse", p.crimson, 10.0)
+                v.text("brand", "BWinfo", brand)
+            }
+            v.text("detail", "Reading hardware and sensors…", detail)
+        }
+        return
+    }
     if s.overlay { draw_overlay(s, mut v); return }
     let theme = active_theme(s.light)
     let p = blood_pal(s.light)
@@ -1572,6 +1587,12 @@ priv fn handle_ui(mut s: UiState, msg: UiMsg) {
     }
 }
 
+priv fn finish_inventory(mut s: UiState, move report: HwReport) {
+    s.report = move report
+    s.starting = false
+    record_readings(mut s)
+}
+
 priv fn dashboard_state(move report: HwReport, tab: u64, light: bool) -> UiState {
     UiState {
         report: move report,
@@ -1589,10 +1610,15 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
     let prev = if replay || windows {
         LiveSample { time_ns: 0, processors: Map.new(), disks: Map.new(), network: Map.new() }
     } else { live_sample(opts.root, std.sys.Clock.now()) }
-    let initial = if replay { empty_hw_report() } else { load_live_report(opts.root, opts.include_loop) }
+    // Start device discovery in parallel with the native window and renderer.
+    // Replays and offline screenshots must never race a live inventory.
+    let screenshot = !opts.screenshot_path.is_empty()
+    let starting = windows && !replay && !screenshot && WinProbe.start_inventory() != 0
+    defer { if starting { WinProbe.close_inventory() } }
+    let initial = if replay || starting { empty_hw_report() } else { load_live_report(opts.root, opts.include_loop) }
     let init_theme = active_theme(opts.start_light)
     let state = dashboard_state(move initial, opts.start_tab, opts.start_light)
-    let screenshot = !opts.screenshot_path.is_empty()
+    state.starting = starting
     let mode = if screenshot { ui.SurfaceMode.Headless {} } else { ui.SurfaceMode.Standard {} }
     state.overlay = opts.overlay
     state.custom_root = !opts.root.is_empty()
@@ -1611,18 +1637,17 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
         return 2u8
     }
     // A screenshot has no event loop. Collect a short series of real samples for the activity chart.
-    if !replay && (opts.root.is_empty() || screenshot) {
-        let n = if !screenshot || windows { 1u64 }
+    if !replay && !windows && (opts.root.is_empty() || screenshot) {
+        let n = if !screenshot { 1u64 }
             else if state.tab == 0u64 || opts.overlay { HISTORY_CAP }
             else if state.tab == 1u64 || state.tab == 5u64 { 10u64 }
             else { 1u64 }
         for i in 0u64..n {
             if i > 0u64 { std.sys.Clock.sleep(std.time.millis(50)) }
-            if windows { refresh_windows(mut state.report) }
-            else { refresh_monitored(mut state.report, opts.root, mut prev, std.sys.Clock.now()) }
+            refresh_monitored(mut state.report, opts.root, mut prev, std.sys.Clock.now())
             record_readings(mut state)
         }
-    } else if !replay {
+    } else if !replay && !starting {
         record_readings(mut state)
     }
 
@@ -1638,7 +1663,13 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
     let text = ui.OutlineText {}
     let last_ns = std.sys.Clock.now()
 
+    let signal = windows && !screenshot && !replay
     loop {
+        if state.starting && WinProbe.inventory_ready() != 0 {
+            finish_inventory(mut state, probe_windows())
+            last_ns = std.sys.Clock.now()
+            scene.invalidate()
+        }
         let kind = scene.step_host_with(state, mut sh, draw_ui)
         if !opts.screenshot_path.is_empty() {
             let _ = sh.present_offscreen(mut scene, kind, false)
@@ -1651,6 +1682,10 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
         }
         if !(kind is ui.engine.FrameKind.Idle) {
             let _ = sh.present(mut scene, kind, false)
+            if signal && !state.starting {
+                WinProbe.signal_ready()
+                signal = false
+            }
         }
         let prev_light = state.light
         let prev_cnt = state.refresh_count
@@ -1659,12 +1694,13 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
         let before_poll = std.sys.Clock.now()
         let elapsed = (std.num.max(before_poll, last_ns) - last_ns) / 1_000_000u64
         let remaining = state.interval_ms - std.num.min(state.interval_ms, elapsed)
-        let wait = if scene.wants_frame() { 16u64 } else if state.auto_refresh { remaining } else { 1000u64 }
+        let wait = if state.starting || scene.wants_frame() { 16u64 } else if state.auto_refresh { remaining } else { 1000u64 }
         let alive = sh.poll_inputs_with(wait, mut slice, mut scene, mut state, text, draw_ui) { mut st, move msg, move sink =>
             handle_ui(mut st, msg)
             sink
         }
         if !alive { break }
+        if state.starting { continue }
         if prev_light != state.light {
             let _ = sh.set_theme(active_theme(state.light))
         }

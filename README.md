@@ -61,6 +61,12 @@ The panel supports pausing, changing intervals, rescanning, resetting statistics
 
 See [hardware coverage and testing](docs/coverage.md) for supported readings, feature gaps, the optional local API and Windows comparison tools. The Windows release job checks the CLI and opens and closes the native sensor panel on a GitHub-hosted Windows runner. Device-specific readings still need verification on physical hardware.
 
+### Measuring startup and RAM
+
+The development build opens without a separate console or an elevation prompt. Live device discovery overlaps window creation. Use `--panel` to monitor sensors without starting the Direct3D renderer. CLI calls preserve redirected output and attach to an existing terminal when needed. Windows shells can return immediately for GUI executables. Use `.\bwinfo.exe --version | Out-String` in PowerShell or `start "" /wait bwinfo.exe --version` in Command Prompt when the shell must wait.
+
+See the [Windows startup and memory protocol](docs/coverage.md#startup-and-idle-memory-on-windows) for the benchmark included in development ZIPs.
+
 ## Desktop
 
 Run `bwinfo --ui` for the full dashboard or `bwinfo --overlay` for the compact CPU, GPU, RAM, and temperature monitor. The compact view requests a floating window where supported by the desktop. Windows opens the dashboard by default. Use `--cli` to force terminal output.
@@ -197,7 +203,7 @@ blood lint bwinfo
 ./bwinfo/tools/build-windows.sh ./bin/bwinfo.exe
 ```
 
-The script emits Windows MSVC-targeted LLVM IR, compiles the Blood UI host, application bridge and resources, and links a PE32+ console application with a desktop entry path. Windows charging, storage and GPU capabilities depend on driver support. Override `LLVM_BIN`, `MINGW_SYSROOT` and `MINGW_GCC_LIB` for locally extracted toolchains. The output is unsigned. From an extracted Windows ZIP, use `pwsh -NoProfile -File .\tools\smoke-windows.ps1 -Panel` to check the CLI and sensor panel. Omit `-Panel` for CLI-only checks.
+The script emits Windows MSVC-targeted LLVM IR, compiles the Blood UI host, application bridge and resources, and links a PE32+ Windows GUI application with a console-aware CLI. Windows charging, storage and GPU capabilities depend on driver support. Override `LLVM_BIN`, `MINGW_SYSROOT` and `MINGW_GCC_LIB` for locally extracted toolchains. The output is unsigned. From an extracted Windows ZIP, use `pwsh -NoProfile -File .\tools\smoke-windows.ps1 -Panel` to check the CLI and sensor panel. Omit `-Panel` for CLI-only checks.
 
 ### Running the release checks
 
