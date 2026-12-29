@@ -1,25 +1,25 @@
-[![BWinfo · Follow every spike · Watch the 28-second launch film](docs/redline/cover.jpg)](https://github.com/hasnaina955/bhwinfo/raw/refs/heads/main/docs/redline/Redline.mp4)
+[![BWinfo · Follow every spike · Watch the 28-second launch film](docs/redline/cover.jpg)](https://github.com/hasnaina955/BWinfo/raw/refs/heads/main/docs/redline/Redline.mp4)
 
 # BWinfo
 
-[![Build and tests](https://github.com/hasnaina955/bhwinfo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hasnaina955/bhwinfo/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/github/v/release/hasnaina955/bhwinfo?color=dc263d&label=download)](https://github.com/hasnaina955/bhwinfo/releases/latest)
+[![Build and tests](https://github.com/hasnaina955/BWinfo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hasnaina955/BWinfo/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/hasnaina955/BWinfo?color=dc263d&label=download)](https://github.com/hasnaina955/BWinfo/releases/latest)
 [![Blood 0.0.26](https://img.shields.io/badge/Blood-0.0.26-dc263d)](https://github.com/anomalyco/blood/releases/tag/v0.0.26)
 [![MIT license](https://img.shields.io/badge/license-MIT-555)](LICENSE)
 
 **A native hardware monitor for Windows and Linux, built with [Blood](https://blood-lang.org/).** Watch live sensors, record a workload, then step through the exact moment a temperature or power reading crossed a limit.
 
-**[Download bwinfo.exe](https://github.com/hasnaina955/bhwinfo/releases/latest/download/bwinfo.exe)** · [Watch Redline · 28 seconds](https://github.com/hasnaina955/bhwinfo/raw/refs/heads/main/docs/redline/Redline.mp4) · [Hardware coverage](docs/coverage.md) · [CLI](#cli) · [Build from source](#building--testing)
+**[Download bwinfo.exe](https://github.com/hasnaina955/BWinfo/releases/latest/download/bwinfo.exe)** · [Watch Redline · 28 seconds](https://github.com/hasnaina955/BWinfo/raw/refs/heads/main/docs/redline/Redline.mp4) · [Hardware coverage](docs/coverage.md) · [CLI](#cli) · [Build from source](#building--testing)
 
 ## Get BWinfo 0.1.0
 
 | Download | Best for |
 | --- | --- |
-| [Windows x64 EXE](https://github.com/hasnaina955/bhwinfo/releases/download/v0.1.0/bwinfo.exe) | Open the dashboard directly. The single executable includes the C runtime. |
-| [Windows x64 ZIP](https://github.com/hasnaina955/bhwinfo/releases/download/v0.1.0/bwinfo-0.1.0-windows-x86_64.zip) | Try the recording below, run diagnostics or compare two monitors with the bundled PowerShell tools. |
-| [Linux x86-64 tarball](https://github.com/hasnaina955/bhwinfo/releases/download/v0.1.0/bwinfo-0.1.0-linux-x86_64.tar.gz) | Take inventory and log sensors from the terminal. For the desktop, follow the [Linux build instructions](#linux--wsl2-blood-v0026). |
+| [Windows x64 EXE](https://github.com/hasnaina955/BWinfo/releases/download/v0.1.0/bwinfo.exe) | Open the dashboard directly. The single executable includes the C runtime. |
+| [Windows x64 ZIP](https://github.com/hasnaina955/BWinfo/releases/download/v0.1.0/bwinfo-0.1.0-windows-x86_64.zip) | Try the recording below, run diagnostics or compare two monitors with the bundled PowerShell tools. |
+| [Linux x86-64 tarball](https://github.com/hasnaina955/BWinfo/releases/download/v0.1.0/bwinfo-0.1.0-linux-x86_64.tar.gz) | Take inventory and log sensors from the terminal. For the desktop, follow the [Linux build instructions](#linux--wsl2-blood-v0026). |
 
-The Windows build is **unsigned** and targets Windows 10 or 11 on an x86-64-v3 CPU (including AVX2). Check `Get-FileHash .\bwinfo.exe -Algorithm SHA256` against the [release checksums](https://github.com/hasnaina955/bhwinfo/releases/download/v0.1.0/SHA256SUMS.txt) before opening it.
+The Windows build is **unsigned** and targets Windows 10 or 11 on an x86-64-v3 CPU (including AVX2). Check `Get-FileHash .\bwinfo.exe -Algorithm SHA256` against the [release checksums](https://github.com/hasnaina955/BWinfo/releases/download/v0.1.0/SHA256SUMS.txt) before opening it.
 
 ## Replay a temperature spike
 
@@ -209,7 +209,7 @@ With Blood and Clang on your PATH, run `./tools/benchmark.sh` from the source di
 
 ## Support and contributions
 
-[Report a problem or request hardware support](https://github.com/hasnaina955/bhwinfo/issues/new/choose). Include your BWinfo version, OS, device model and steps to reproduce. Remove hostnames, serial numbers, addresses and device identifiers before sharing reports.
+[Report a problem or request hardware support](https://github.com/hasnaina955/BWinfo/issues/new/choose). Include your BWinfo version, OS, device model and steps to reproduce. Remove hostnames, serial numbers, addresses and device identifiers before sharing reports.
 
 For a code change, run the Blood checks above and include a small test or a sanitized fixture when possible. For a platform-specific change, tell reviewers which hardware or VM you used and which checks you ran.
 
