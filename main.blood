@@ -142,7 +142,7 @@ priv fn parse_args(args: Vec<str>) -> CliConfig {
 }
 
 priv fn help_text() -> str {
-    "bhwinfo 0.1.0 - Linux hardware information utility written in Blood\n\nUSAGE:\n  bhwinfo [OPTIONS]\n\nOUTPUT:\n  -s, --short         Compact hwinfo-style summary\n      --json          Emit structured JSON report\n      --ui, --gui     Launch native hardware & sensor UI (default on Windows)\n      --cli           Run in CLI mode even with no arguments\n      --no-color      Disable ANSI color output\n      --include-loop  Include loop block devices\n      --root PATH     Read /proc and /sys relative to PATH\n\nSECTIONS (default: all):\n      --all           Show every hardware section\n      --sys           OS, kernel, uptime, load, DMI/BIOS\n      --cpu           Processor model, topology, cache, features\n      --mem, --memory RAM, swap, buffers, cache, hugepages\n      --disk          Block storage devices and mounts\n      --net, --network Network interfaces, drivers, traffic\n      --pci           PCI bus devices and kernel drivers\n      --usb           USB devices\n      --sensors       Thermal zones, cooling devices, hwmon\n      --power         Batteries and AC adapters\n\nMISC:\n  -h, --help          Show this help message\n  -V, --version       Show version\n"
+    "bhwinfo 0.1.0 - Hardware information utility written in Blood\n\nUSAGE:\n  bhwinfo [OPTIONS]\n\nOUTPUT:\n  -s, --short            Compact hwinfo-style summary\n      --json             Emit structured JSON report\n      --ui, --gui        Launch native hardware & sensor UI (default on Windows)\n      --cli              Run in CLI mode even with no arguments\n      --light            Start the UI in Light theme\n      --tab N            Start the UI on tab 0..3\n      --screenshot PATH  Render one frame offscreen to PNG and exit\n      --no-color         Disable ANSI color output\n      --color            Force ANSI color output (overrides NO_COLOR)\n      --include-loop     Include loop block devices\n      --root PATH        Read /proc and /sys relative to PATH\n\nSECTIONS (default: all):\n      --all              Show every hardware section\n      --sys              OS, kernel, uptime, load, DMI/BIOS\n      --cpu              Processor model, topology, cache, features\n      --mem, --memory    RAM, swap, buffers, cache, hugepages\n      --disk             Block storage devices and mounts\n      --net, --network   Network interfaces, drivers, traffic\n      --pci              PCI bus devices and kernel drivers\n      --usb              USB devices\n      --sensors          Thermal zones, cooling devices, hwmon\n      --power            Batteries and AC adapters\n\nMISC:\n  -h, --help             Show this help message\n  -V, --version          Show version\n"
 }
 
 priv fn write_stdout_status(s: str) -> u8 needs { std.sys.Stdio } {
@@ -152,15 +152,34 @@ priv fn write_stdout_status(s: str) -> u8 needs { std.sys.Stdio } {
     }
 }
 
-pub fn run_cli() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+priv fn write_cli_error(msg: str) -> u8 needs { std.sys.Stdio } {
+    match try std.sys.Stdio.write_err_bytes("bhwinfo: ${msg}\n") {
+        .Ok(_) => {}
+        .Err(_) => {}
+    }
+    2
+}
+
+priv fn resolve_color(cfg: CliConfig, use_win_vt: bool) -> bool needs { std.sys.Env, WinProbe } {
+    if cfg.color_explicit {
+        return cfg.opts.color
+    }
+    let env_color = match std.sys.Env.var("NO_COLOR") {
+        .Some(v) => v.is_empty(),
+        .None => cfg.opts.color,
+    }
+    if use_win_vt && env_color && (std.os.target() is .Windows) {
+        WinProbe.enable_vt() != 0
+    } else {
+        env_color
+    }
+}
+
+priv fn run_cli() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
     let args = collect_args()
     let cfg = parse_args(args)
     if !cfg.error.is_empty() {
-        match try std.sys.Stdio.write_err_bytes("bhwinfo: ${cfg.error}\n") {
-            .Ok(_) => {}
-            .Err(_) => {}
-        }
-        return 2
+        return write_cli_error(cfg.error)
     }
     if cfg.help {
         return write_stdout_status(help_text())
@@ -199,11 +218,7 @@ priv fn run_cli_native() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, W
     let args = collect_args()
     let cfg = parse_args(args)
     if !cfg.error.is_empty() {
-        match try std.sys.Stdio.write_err_bytes("bhwinfo: ${cfg.error}\n") {
-            .Ok(_) => {}
-            .Err(_) => {}
-        }
-        return 2
+        return write_cli_error(cfg.error)
     }
     if cfg.help {
         return write_stdout_status(help_text())
@@ -216,19 +231,7 @@ priv fn run_cli_native() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, W
     } else {
         probe_all(cfg.root, cfg.include_loop)
     }
-    let color = if cfg.color_explicit {
-        cfg.opts.color
-    } else {
-        let env_color = match std.sys.Env.var("NO_COLOR") {
-            .Some(v) => v.is_empty(),
-            .None => cfg.opts.color,
-        }
-        if env_color && (std.os.target() is .Windows) {
-            WinProbe.enable_vt() != 0
-        } else {
-            env_color
-        }
-    }
+    let color = resolve_color(cfg, true)
     let opts = RenderOptions {
         short: cfg.opts.short,
         json: cfg.opts.json,
@@ -252,10 +255,14 @@ pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, s
         let args = collect_args()
         let want_ui = false
         let force_cli = false
+        let want_help = false
+        let want_version = false
+        let start_light = false
         let include_loop = false
         let root = ""
         let screenshot = ""
         let start_tab: u64 = 0u64
+        let parse_err = ""
         let i: u64 = 0
         while i < args.len() {
             let a = args[i].clone()
@@ -263,29 +270,53 @@ pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, s
                 want_ui = true
             } else if a == "--cli" {
                 force_cli = true
+            } else if a == "-h" || a == "--help" {
+                want_help = true
+            } else if a == "-V" || a == "--version" {
+                want_version = true
+            } else if a == "--light" {
+                start_light = true
             } else if a == "--include-loop" {
                 include_loop = true
-            } else if a == "--root" && i + 1 < args.len() {
+            } else if a == "--root" {
+                if i + 1 >= args.len() {
+                    parse_err = "missing value for --root"
+                    break
+                }
                 i += 1
                 root = args[i].clone()
             } else if a.starts_with("--root=") {
                 root = (try a.strip_prefix("--root=")).ok() ?? ""
-            } else if a == "--screenshot" && i + 1 < args.len() {
+            } else if a == "--screenshot" {
+                if i + 1 >= args.len() {
+                    parse_err = "missing value for --screenshot"
+                    break
+                }
                 i += 1
                 screenshot = args[i].clone()
                 want_ui = true
-            } else if a == "--tab" && i + 1 < args.len() {
+            } else if a == "--tab" {
+                if i + 1 >= args.len() {
+                    parse_err = "missing value for --tab"
+                    break
+                }
                 i += 1
                 start_tab = parse_leading_u64(args[i])
             }
             i += 1
         }
         let default_ui = args.is_empty() && (std.os.target() is .Windows)
-        let code = if !force_cli && (want_ui || default_ui) {
+        let code = if !parse_err.is_empty() {
+            write_cli_error(parse_err)
+        } else if want_help {
+            write_stdout_status(help_text())
+        } else if want_version {
+            write_stdout_status("bhwinfo 0.1.0\n")
+        } else if !force_cli && (want_ui || default_ui) {
             if std.os.target() is .Windows {
                 WinProbe.detach_console_if_standalone()
             }
-            run_ui(root, include_loop, screenshot, start_tab)
+            run_ui(root, include_loop, screenshot, start_tab, start_light)
         } else {
             run_cli_native()
         }
