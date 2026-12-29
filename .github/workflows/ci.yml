@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION: "0.0.26"
+  BLOOD_LINUX_SHA256: "48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6"
+
+jobs:
+  linux:
+    name: Check, Test, Lint & Build (Linux x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout bhwinfo
+        uses: actions/checkout@v4
+        with:
+          path: src
+
+      - name: Install Clang and jq
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang jq
+
+      - name: Install Blood ${{ env.BLOOD_VERSION }} (SHA-256 verified)
+        run: |
+          set -euo pipefail
+          archive="blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          url="https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/${archive}"
+          tmp="$(mktemp -d)"
+          curl -fsSL --retry 3 --retry-delay 5 -o "${tmp}/${archive}" "${url}"
+          echo "${BLOOD_LINUX_SHA256}  ${tmp}/${archive}" | sha256sum -c -
+          mkdir -p "${HOME}/.local/blood"
+          tar -xzf "${tmp}/${archive}" -C "${HOME}/.local/blood"
+          rm -rf "${tmp}"
+          echo "${HOME}/.local/blood" >> "${GITHUB_PATH}"
+          "${HOME}/.local/blood/blood" --version
+
+      - name: Prepare Blood workspace with UI packages
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --filter=blob:none --sparse --branch "v${BLOOD_VERSION}" \
+            https://github.com/anomalyco/blood.git "${RUNNER_TEMP}/blood-pkgs"
+          git -C "${RUNNER_TEMP}/blood-pkgs" sparse-checkout set \
+            pkg/abi pkg/color pkg/gpu pkg/motion pkg/verify pkg/ui
+          mkdir -p "${RUNNER_TEMP}/ws"
+          cp -r "${RUNNER_TEMP}/blood-pkgs/pkg" "${RUNNER_TEMP}/ws/pkg"
+          cp -r src "${RUNNER_TEMP}/ws/bhwinfo"
+          cat > "${RUNNER_TEMP}/ws/workspace.blood" <<'EOF'
+          Workspace {
+              members: [
+                  "pkg/abi",
+                  "pkg/color",
+                  "pkg/gpu",
+                  "pkg/motion",
+                  "pkg/verify",
+                  "pkg/ui",
+                  "pkg/ui/authority",
+                  "pkg/ui/doc",
+                  "pkg/ui/handoff",
+                  "pkg/ui/render_plan",
+                  "pkg/ui/tokens",
+                  "bhwinfo",
+              ]
+          }
+          EOF
+
+      - name: Run blood check, test, lint, and release build
+        working-directory: ${{ runner.temp }}/ws
+        run: |
+          set -euo pipefail
+          blood check bhwinfo
+          blood test bhwinfo
+          blood lint bhwinfo
+          blood build --release bhwinfo.main -o "${RUNNER_TEMP}/bhwinfo"
+
+      - name: Smoke-test Linux binary
+        run: |
+          set -euo pipefail
+          bin="${RUNNER_TEMP}/bhwinfo"
+          "${bin}" --version
+          "${bin}" --help | head -n 5
+          "${bin}" --short --no-color
+          "${bin}" --json | jq '{host: .system.hostname, os: .system.os_name, cpu: .cpu.model, pci: (.pci | length)}'
+          set +e
+          "${bin}" --does-not-exist >/dev/null 2>&1; rc1=$?
+          "${bin}" --root >/dev/null 2>&1; rc2=$?
+          "${bin}" --tab >/dev/null 2>&1; rc3=$?
+          set -e
+          test "${rc1}" -eq 2
+          test "${rc2}" -eq 2
+          test "${rc3}" -eq 2
+          test "$(NO_COLOR=1 "${bin}" --sys | grep -c $'\x1b\[' || true)" -eq 0
+          test "$(NO_COLOR=1 "${bin}" --sys --color | grep -c $'\x1b\[' || true)" -gt 0
