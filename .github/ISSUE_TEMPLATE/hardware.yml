@@ -4,7 +4,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Check the [coverage table](https://github.com/hasnaina955/bhwinfo/blob/main/docs/coverage.md) first.
+        Check the [coverage table](https://github.com/hasnaina955/BWinfo/blob/main/docs/coverage.md) first.
         Issues are public. Remove hostnames, serial numbers, addresses and device identifiers from screenshots and recordings.
   - type: input
     id: version

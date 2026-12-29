@@ -137,7 +137,7 @@ priv fn headline(mut v: ui.View<bloodshot.PreviewMsg>, mut st:bloodshot.Stage, t
     strip(mut st,44.0,44.0,330.0,24.0,0.0,BLACK)
     word(mut v,mut st,"badge",if closing {"WINDOWS X64   /   LINUX"} else {"HARDWARE MONITOR   /   BUILT IN BLOOD"},50.0,48.0,12.5,PEACH)
     word(mut v,mut st,"name","BWinfo",42.0,181.0+10.0*(1.0-a),97.0,WHITE)
-    word(mut v,mut st,"tag",if closing {"github.com/hasnaina955/bhwinfo"} else {"Follow every spike."},50.0,318.0,if closing {16.0} else {26.0},WHITE)
+    word(mut v,mut st,"tag",if closing {"github.com/hasnaina955/BWinfo"} else {"Follow every spike."},50.0,318.0,if closing {16.0} else {26.0},WHITE)
 }
 
 priv fn stage_size(mut v: ui.View<bloodshot.PreviewMsg>, mut st:bloodshot.Stage, t:f32) {
