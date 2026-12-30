@@ -11,7 +11,8 @@ if errorlevel 1 echo Sensor helper unavailable. The regular dashboard still work
 popd
 exit /b 0
 :missing
-echo Put this launcher alongside bwinfo.exe and the provider folder.
+echo This launcher needs bwinfo.exe and the optional provider folder.
+echo See docs\sensor-sources.md for setup, or open bwinfo.exe on its own.
 popd
 pause
 exit /b 1

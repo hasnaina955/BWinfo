@@ -29,8 +29,10 @@ and keep its DLLs together. It enables CPU and motherboard monitoring only,
 with no hardware controls. Close its console with Ctrl+C when finished.
 For a bounded test, add `-ArgumentList '--seconds 120'` to Start-Process.
 Leave BWinfo itself unelevated in the same account and desktop session.
-For a portable folder, put `tools/Start BWinfo with sensors.cmd` next to
-`bwinfo.exe` and the `provider` folder. Double-click it to start both.
+The Windows ZIP includes the helper source and build script. After setup,
+double-click `Start BWinfo with sensors.cmd` in the extracted folder to
+start both programs. If building from source, copy the launcher from
+`tools` next to `bwinfo.exe` and the `provider` folder.
 The sensor console remains open until stopped even after BWinfo closes.
 
 The helper publishes once per second, using a session-local mapping with

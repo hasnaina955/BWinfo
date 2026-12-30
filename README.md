@@ -11,15 +11,15 @@
 
 **[Download bwinfo.exe](https://github.com/hasnaina955/BWinfo/releases/latest/download/bwinfo.exe)** · [Watch Redline · 28 seconds](https://github.com/hasnaina955/BWinfo/raw/refs/heads/main/docs/redline/Redline.mp4) · [Windows benchmarks](docs/benchmarks/windows-2026-12-30/README.md) · [Hardware coverage](docs/coverage.md) · [CLI](#cli) · [Build from source](#building--testing)
 
-## Get BWinfo 0.1.0
+## Get BWinfo 0.1.1
 
 | Download | Best for |
 | --- | --- |
-| [Windows x64 EXE](https://github.com/hasnaina955/BWinfo/releases/download/v0.1.0/bwinfo.exe) | Open the dashboard directly. The single executable includes the C runtime. |
-| [Windows x64 ZIP](https://github.com/hasnaina955/BWinfo/releases/download/v0.1.0/bwinfo-0.1.0-windows-x86_64.zip) | Try the recording below, run diagnostics or compare two monitors with the bundled PowerShell tools. |
-| [Linux x86-64 tarball](https://github.com/hasnaina955/BWinfo/releases/download/v0.1.0/bwinfo-0.1.0-linux-x86_64.tar.gz) | Take inventory and log sensors from the terminal. For the desktop, follow the [Linux build instructions](#linux--wsl2-blood-v0026). |
+| [Windows x64 EXE](https://github.com/hasnaina955/BWinfo/releases/download/v0.1.1/bwinfo.exe) | Open the dashboard directly. The single executable includes the C runtime. |
+| [Windows x64 ZIP](https://github.com/hasnaina955/BWinfo/releases/download/v0.1.1/bwinfo-0.1.1-windows-x86_64.zip) | Includes a sample recording, PowerShell diagnostics and the [optional sensor helper setup](docs/sensor-sources.md). |
+| [Linux x86-64 tarball](https://github.com/hasnaina955/BWinfo/releases/download/v0.1.1/bwinfo-0.1.1-linux-x86_64.tar.gz) | Take inventory and log sensors from the terminal. For the desktop, follow the [Linux build instructions](#linux--wsl2-blood-v0026). |
 
-The Windows build is **unsigned** and targets Windows 10 or 11 on an x86-64-v3 CPU (including AVX2). Check `Get-FileHash .\bwinfo.exe -Algorithm SHA256` against the [release checksums](https://github.com/hasnaina955/BWinfo/releases/download/v0.1.0/SHA256SUMS.txt) before opening it.
+The Windows build is **unsigned** and targets Windows 10 or 11 on an x86-64-v3 CPU (including AVX2). Check `Get-FileHash .\bwinfo.exe -Algorithm SHA256` against the [release checksums](https://github.com/hasnaina955/BWinfo/releases/download/v0.1.1/SHA256SUMS.txt) before opening it.
 
 ## Replay a temperature spike
 
@@ -67,9 +67,9 @@ See [hardware coverage and testing](docs/coverage.md) for supported readings, fe
 
 ### Measuring startup and RAM
 
-The development build opens without a separate console or an elevation prompt. Live device discovery overlaps window creation. Use `--panel` for the compact native sensor table. CPU and memory appear first, followed by the device inventory. Windows performance counters initialize in parallel and join the live view on a later refresh. CLI calls preserve redirected output and attach to an existing terminal when needed. Windows shells can return immediately for GUI executables. Use `.\bwinfo.exe --version | Out-String` in PowerShell or `start "" /wait bwinfo.exe --version` in Command Prompt when the shell must wait.
+The dashboard opens without a separate console or an elevation prompt. Live device discovery overlaps window creation. Use `--panel` for the compact native sensor table. CPU and memory appear first, followed by the device inventory. Windows performance counters initialize in parallel and join the live view on a later refresh. CLI calls preserve redirected output and attach to an existing terminal when needed. Windows shells can return immediately for GUI executables. Use `.\bwinfo.exe --version | Out-String` in PowerShell or `start "" /wait bwinfo.exe --version` in Command Prompt when the shell must wait.
 
-See the [Windows startup and memory protocol](docs/coverage.md#startup-and-idle-memory-on-windows) for the benchmark included in development ZIPs.
+See the [Windows startup and memory protocol](docs/coverage.md#startup-and-idle-memory-on-windows) for the benchmark included in the Windows ZIP.
 
 ## Desktop
 
