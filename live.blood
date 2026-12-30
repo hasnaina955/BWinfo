@@ -23,9 +23,9 @@ pub struct LiveSample {
 
 priv fn cpu_ticks(text: str) -> Map<str, CpuTicks> {
     let result: Map<str, CpuTicks> = Map.new()
-    for line in text.lines() {
+    for line in text.lines_views() {
         if !line.starts_with("cpu") { continue }
-        let fields = line.split_whitespace()
+        let fields = line.words_views()
         if fields.len() < 5 { continue }
         if fields[0] != "cpu" && !is_all_digits(fields[0], 3) { continue }
         let idle: u64 = 0
@@ -44,48 +44,57 @@ priv fn cpu_ticks(text: str) -> Map<str, CpuTicks> {
                 busy += ticks
             }
         } else { true }
-        if valid { result.insert(fields[0].clone(), CpuTicks { busy, idle }) }
+        if valid { result.insert(fields[0].to_owned(), CpuTicks { busy, idle }) }
     }
     result
 }
 
 priv fn disk_ticks(text: str) -> Map<str, DiskTicks> {
     let result: Map<str, DiskTicks> = Map.new()
-    for line in text.lines() {
-        let fields = line.split_whitespace()
+    for line in text.lines_views() {
+        let fields = line.words_views()
         if fields.len() < 13 { continue }
         let .Some(read_sectors) = (try std.num.parse_u64(fields[5])).ok() else { continue }
         let .Some(write_sectors) = (try std.num.parse_u64(fields[9])).ok() else { continue }
         let .Some(active_ms) = (try std.num.parse_u64(fields[12])).ok() else { continue }
-        result.insert(fields[2].clone(), DiskTicks { read_sectors, write_sectors, active_ms })
+        result.insert(fields[2].to_owned(), DiskTicks { read_sectors, write_sectors, active_ms })
     }
     result
 }
 
 pub fn live_sample(root: str, now_ns: u64) -> LiveSample needs { std.sys.Fs } {
+    sample_selected(root, now_ns, full_plan())
+}
+
+priv fn sample_selected(root: str, now_ns: u64, plan: ProbePlan) -> LiveSample needs { std.sys.Fs } {
     LiveSample {
         time_ns: now_ns,
-        processors: cpu_ticks(read_trimmed(join_root(root, "/proc/stat"))),
-        disks: disk_ticks(read_trimmed(join_root(root, "/proc/diskstats"))),
-        network: parse_net_dev(read_trimmed(join_root(root, "/proc/net/dev"))),
+        processors: if plan.cpu_metrics { cpu_ticks(read_trimmed(join_root(root, "/proc/stat"))) } else { Map.new() },
+        disks: if plan.disk_rates { disk_ticks(read_trimmed(join_root(root, "/proc/diskstats"))) } else { Map.new() },
+        network: if plan.sections.show_net || plan.net_metrics { parse_net_dev(read_trimmed(join_root(root, "/proc/net/dev"))) } else { Map.new() },
     }
 }
 
 /// Refresh changing values only. A full scan rediscovers CPU topology, PCI, USB and storage.
-priv fn refresh_dynamic(mut report: HwReport, root: str, counters: Map<str, NetCounters>) needs { std.sys.Fs } {
-    let (one, five, fifteen) = parse_loadavg(read_trimmed(join_root(root, "/proc/loadavg")))
-    report.system.load_1 = one
-    report.system.load_5 = five
-    report.system.load_15 = fifteen
-    report.system.uptime_secs = parse_uptime_secs(read_trimmed(join_root(root, "/proc/uptime")))
-    report.memory = probe_memory(root)
-    let sensors = active_sensors(root)
-    for item in report.sensors {
-        if item.kind.ends_with("-info") { sensors.push(item.clone()) }
+priv fn refresh_dynamic(mut report: HwReport, root: str, counters: Map<str, NetCounters>, plan: ProbePlan) needs { std.sys.Fs } {
+    if plan.sections.show_sys {
+        let (one, five, fifteen) = parse_loadavg(read_trimmed(join_root(root, "/proc/loadavg")))
+        report.system.load_1 = one
+        report.system.load_5 = five
+        report.system.load_15 = fifteen
+        report.system.uptime_secs = parse_uptime_secs(read_trimmed(join_root(root, "/proc/uptime")))
+    }
+    if plan.sections.show_mem { report.memory = probe_memory(root) }
+    let sensors: Vec<SensorInfo> = if plan.sections.show_sensors { active_sensors(root) } else { [] }
+    if !plan.sections.show_sensors { append_selected_metrics(mut sensors, root, plan) }
+    for item in move std.mem.take(mut report.sensors) {
+        if item.kind.ends_with("-info") { sensors.push(move item) }
     }
     report.sensors = sensors
-    report.power = probe_power(root)
-    report.network = network_with_counters(root, counters)
+    if plan.sections.show_power { report.power = probe_power(root) }
+    if plan.sections.show_net || plan.net_metrics {
+        report.network = network_with_counters(root, counters, plan.sections.show_net)
+    }
 }
 
 priv fn tenths_text(value: f64) -> str {
@@ -110,8 +119,7 @@ priv fn append_cpu_load(mut out: Vec<SensorInfo>, prev: LiveSample, next: LiveSa
     }
 }
 
-priv fn append_rates(mut report: HwReport, prev: LiveSample, next: LiveSample) {
-    let seconds = (next.time_ns - prev.time_ns).to_f64() / 1_000_000_000.0
+priv fn append_disk_rates(mut report: HwReport, prev: LiveSample, next: LiveSample, seconds: f64) {
     // Linux reports sectors in 512-byte units regardless of the physical block size.
     let sectors_per_mib = 2048.0
     for disk in report.disks {
@@ -126,6 +134,9 @@ priv fn append_rates(mut report: HwReport, prev: LiveSample, next: LiveSample) {
         report.sensors.push(SensorInfo { name: disk.name.clone(), kind: "disk-write", label: "${disk.name} write", value: "${tenths_text(write)} MiB/s" })
         report.sensors.push(SensorInfo { name: disk.name.clone(), kind: "disk-usage", label: "${disk.name} active", value: "${tenths_text(active)}%" })
     }
+}
+
+priv fn append_net_rates(mut report: HwReport, prev: LiveSample, next: LiveSample, seconds: f64) {
     for iface in report.network {
         let .Some(before) = prev.network.get_view(iface.name) else { continue }
         let .Some(after) = next.network.get_view(iface.name) else { continue }
@@ -139,11 +150,17 @@ priv fn append_rates(mut report: HwReport, prev: LiveSample, next: LiveSample) {
 
 /// Add interval readings only when both snapshots contain valid, increasing counters.
 pub fn refresh_monitored(mut report: HwReport, root: str, mut previous: LiveSample, now_ns: u64) needs { std.sys.Fs } {
-    let current = live_sample(root, now_ns)
-    refresh_dynamic(mut report, root, current.network)
+    refresh_selected(mut report, root, mut previous, now_ns, full_plan())
+}
+
+priv fn refresh_selected(mut report: HwReport, root: str, mut previous: LiveSample, now_ns: u64, plan: ProbePlan) needs { std.sys.Fs } {
+    let current = sample_selected(root, now_ns, plan)
+    refresh_dynamic(mut report, root, current.network, plan)
     if now_ns > previous.time_ns {
-        append_cpu_load(mut report.sensors, previous, current)
-        append_rates(mut report, previous, current)
+        let seconds = (now_ns - previous.time_ns).to_f64() / 1_000_000_000.0
+        if plan.cpu_metrics { append_cpu_load(mut report.sensors, previous, current) }
+        if plan.disk_rates { append_disk_rates(mut report, previous, current, seconds) }
+        if plan.net_metrics { append_net_rates(mut report, previous, current, seconds) }
     }
     previous = current
 }

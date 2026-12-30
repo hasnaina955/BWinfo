@@ -16,6 +16,15 @@ pub struct RenderOptions {
     show_power: bool,
 }
 
+priv fn all_sections() -> RenderOptions {
+    RenderOptions {
+        short: false, json: false, color: true,
+        show_sys: true, show_cpu: true, show_mem: true,
+        show_disk: true, show_net: true, show_pci: true,
+        show_usb: true, show_sensors: true, show_power: true,
+    }
+}
+
 priv fn c_hdr(opts: RenderOptions, text: str) -> str {
     if opts.color {
         "\x1b[1;36m${text}\x1b[0m"

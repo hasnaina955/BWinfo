@@ -117,10 +117,10 @@ priv fn monitor_output(report: HwReport, cfg: CliConfig, sample: u64, timestamp:
     }
 }
 
-priv fn run_monitor(cfg: CliConfig, move report: HwReport, windows: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, WinProbe } {
+priv fn run_monitor(cfg: CliConfig, move report: HwReport, windows: bool, plan: ProbePlan) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, WinProbe } {
     let start_ns = std.sys.Clock.now()
     let previous: Option<LiveSample> = if cfg.count != 1 && !windows {
-        .Some(live_sample(cfg.root, start_ns))
+        .Some(sample_selected(cfg.root, start_ns, plan))
     } else {
         .None
     }
@@ -169,7 +169,7 @@ priv fn run_monitor(cfg: CliConfig, move report: HwReport, windows: bool) -> u8 
             refresh_windows(mut report)
         } else {
             let .Some(last) = previous else { return 1 }
-            refresh_monitored(mut report, cfg.root, mut last, std.sys.Clock.now())
+            refresh_selected(mut report, cfg.root, mut last, std.sys.Clock.now(), plan)
             previous = .Some(last)
         }
         sample += 1

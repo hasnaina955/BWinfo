@@ -115,6 +115,7 @@ bwinfo --watch 1000 --mem --publish current.json
 ```
 
 - `--watch` takes milliseconds, from 100 through 86400000. Stop with Ctrl+C or supply a positive `--count`. Setting only a count uses a one-second interval. Linux CPU usage and transfer rates start after two counter samples.
+- On Linux, text and CSV watches collect the sections needed for output and alerts. For example, `bwinfo --mem --watch 1000` reads only `/proc/meminfo` each second. Adding `--alert-temp 85` also collects sensor readings. NDJSON and `--publish` always collect a full report.
 - CSV logs one metric per row. NDJSON emits one record per sample with a timestamp, sample number, active alerts, and the full report.
 - `--publish` atomically replaces the specified file with a complete JSON snapshot on every sample. A local widget can reopen the file each time it needs fresh readings. On Linux you can use a path under `/dev/shm` for a memory-backed file.
 - `--alert-temp` and `--alert-memory` trigger at or above the configured limit. `--above` and `--below` are strict comparisons against the leading number in a sensor value. Use the `kind` and optional `name` from `--json`, in the units reported by that device. Rules can be repeated.
@@ -212,6 +213,13 @@ Pushing a `release/**` branch runs the Linux build, the Blood test suite and the
 ### Measuring Linux polling cost
 
 With Blood and Clang on your PATH, run `./tools/benchmark.sh` from the source directory. The script builds an isolated Blood benchmark using the same probe sources and optimization level 2. After a warm-up it reports 100-sample median and 95th-percentile times in nanoseconds for a full hardware scan, a monitored refresh, and memory-only discovery. Measurements exclude process startup, output formatting, rendering, and the wait between UI samples. Device count, kernel drivers and host load affect the results.
+
+To check which files a filtered watch opens, run the release binary under `strace`. This example should show three opens of `/proc/meminfo` and no other hardware probes. Substitute `--net --csv`, `--sensors` or `--all` for `--mem` to compare the paths. Use the benchmark above for timing since tracing adds overhead.
+
+```sh
+strace -qq -e trace=open,openat bwinfo --mem --watch 100 --count 3 2>&1 >/dev/null |
+    grep -E '"/(proc/|sys/|etc/os-release")'
+```
 
 ## Support and contributions
 
