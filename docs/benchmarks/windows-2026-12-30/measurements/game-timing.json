@@ -1,0 +1,37 @@
+[
+  {
+    "trial": 0,
+    "app": "warmup",
+    "result": "Timed 2664 gametics in 74 realtics = 1260.0 frames per second"
+  },
+  {
+    "trial": 1,
+    "app": "Control",
+    "result": "Timed 2664 gametics in 75 realtics = 1243.2 frames per second"
+  },
+  {
+    "trial": 1,
+    "app": "bwinfo",
+    "result": "Timed 2664 gametics in 76 realtics = 1226.8 frames per second"
+  },
+  {
+    "trial": 2,
+    "app": "bwinfo",
+    "result": "Timed 2664 gametics in 73 realtics = 1277.3 frames per second"
+  },
+  {
+    "trial": 2,
+    "app": "Control",
+    "result": "Timed 2664 gametics in 73 realtics = 1277.3 frames per second"
+  },
+  {
+    "trial": 3,
+    "app": "Control",
+    "result": "Timed 2664 gametics in 72 realtics = 1295.0 frames per second"
+  },
+  {
+    "trial": 3,
+    "app": "bwinfo",
+    "result": "Timed 2664 gametics in 74 realtics = 1260.0 frames per second"
+  }
+]

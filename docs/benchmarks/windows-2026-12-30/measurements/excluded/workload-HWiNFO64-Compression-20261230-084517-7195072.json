@@ -1,0 +1,251 @@
+{
+  "source": "windows-workload-v1",
+  "status": "failed",
+  "stage": "measurement",
+  "application": "HWiNFO64",
+  "workload": "Compression",
+  "configuredIntervalMs": null,
+  "requestedSeconds": 30,
+  "warmupSeconds": 3,
+  "logicalProcessors": 12,
+  "os": "Microsoft Windows NT 10.0.26300.0",
+  "runtime": "10.0.16",
+  "view": null,
+  "executableSha256": "8EC6B6363144996C0C8A2A0BD20214BEA3767668AF288A9E46E767FC776F0D8D",
+  "monitor": null,
+  "game": null,
+  "work": null,
+  "rawSamples": [
+    {
+      "elapsedSeconds": 0.0,
+      "completedUnits": 0,
+      "monitor": {
+        "elapsedSeconds": 0.0,
+        "cpuSeconds": 46.0,
+        "workingSetBytes": 49975296,
+        "privateBytes": 65724416
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 1.0204563,
+      "completedUnits": 42,
+      "monitor": {
+        "elapsedSeconds": 1.0260981,
+        "cpuSeconds": 46.0,
+        "workingSetBytes": 49975296,
+        "privateBytes": 65724416
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 2.0169842,
+      "completedUnits": 75,
+      "monitor": {
+        "elapsedSeconds": 2.0248151,
+        "cpuSeconds": 46.078125,
+        "workingSetBytes": 49975296,
+        "privateBytes": 65724416
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 3.050579,
+      "completedUnits": 91,
+      "monitor": {
+        "elapsedSeconds": 3.0639017,
+        "cpuSeconds": 46.140625,
+        "workingSetBytes": 50008064,
+        "privateBytes": 65724416
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 4.0242585,
+      "completedUnits": 108,
+      "monitor": {
+        "elapsedSeconds": 4.0335064,
+        "cpuSeconds": 46.28125,
+        "workingSetBytes": 50008064,
+        "privateBytes": 65724416
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 5.0209081,
+      "completedUnits": 125,
+      "monitor": {
+        "elapsedSeconds": 5.0300519,
+        "cpuSeconds": 46.328125,
+        "workingSetBytes": 50012160,
+        "privateBytes": 65724416
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 6.0207546,
+      "completedUnits": 137,
+      "monitor": {
+        "elapsedSeconds": 6.0287538,
+        "cpuSeconds": 46.421875,
+        "workingSetBytes": 49557504,
+        "privateBytes": 65724416
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 7.0185402,
+      "completedUnits": 160,
+      "monitor": {
+        "elapsedSeconds": 7.0272865,
+        "cpuSeconds": 46.484375,
+        "workingSetBytes": 49557504,
+        "privateBytes": 65724416
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 8.019854,
+      "completedUnits": 188,
+      "monitor": {
+        "elapsedSeconds": 8.0276649,
+        "cpuSeconds": 46.578125,
+        "workingSetBytes": 49557504,
+        "privateBytes": 65724416
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 9.0191736,
+      "completedUnits": 217,
+      "monitor": {
+        "elapsedSeconds": 9.0253925,
+        "cpuSeconds": 46.671875,
+        "workingSetBytes": 49774592,
+        "privateBytes": 65724416
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 10.0202124,
+      "completedUnits": 245,
+      "monitor": {
+        "elapsedSeconds": 10.0318751,
+        "cpuSeconds": 46.859375,
+        "workingSetBytes": 50020352,
+        "privateBytes": 65781760
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 11.0102066,
+      "completedUnits": 279,
+      "monitor": {
+        "elapsedSeconds": 11.0163691,
+        "cpuSeconds": 46.921875,
+        "workingSetBytes": 50057216,
+        "privateBytes": 65781760
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 12.0183734,
+      "completedUnits": 314,
+      "monitor": {
+        "elapsedSeconds": 12.0240315,
+        "cpuSeconds": 47.03125,
+        "workingSetBytes": 50089984,
+        "privateBytes": 65802240
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 13.0217729,
+      "completedUnits": 351,
+      "monitor": {
+        "elapsedSeconds": 13.0281706,
+        "cpuSeconds": 47.046875,
+        "workingSetBytes": 50089984,
+        "privateBytes": 65802240
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 14.0207154,
+      "completedUnits": 386,
+      "monitor": {
+        "elapsedSeconds": 14.0279375,
+        "cpuSeconds": 47.125,
+        "workingSetBytes": 50110464,
+        "privateBytes": 65818624
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 15.0343478,
+      "completedUnits": 424,
+      "monitor": {
+        "elapsedSeconds": 15.040717,
+        "cpuSeconds": 47.15625,
+        "workingSetBytes": 50110464,
+        "privateBytes": 65802240
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 16.0269937,
+      "completedUnits": 464,
+      "monitor": {
+        "elapsedSeconds": 16.0317981,
+        "cpuSeconds": 47.25,
+        "workingSetBytes": 50110464,
+        "privateBytes": 65802240
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 17.01695,
+      "completedUnits": 502,
+      "monitor": {
+        "elapsedSeconds": 17.022506,
+        "cpuSeconds": 47.328125,
+        "workingSetBytes": 50110464,
+        "privateBytes": 65802240
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 18.0187602,
+      "completedUnits": 542,
+      "monitor": {
+        "elapsedSeconds": 18.0246298,
+        "cpuSeconds": 47.390625,
+        "workingSetBytes": 50110464,
+        "privateBytes": 65802240
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 19.0080922,
+      "completedUnits": 580,
+      "monitor": {
+        "elapsedSeconds": 19.0144138,
+        "cpuSeconds": 47.4375,
+        "workingSetBytes": 50110464,
+        "privateBytes": 65802240
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 20.0209314,
+      "completedUnits": 620,
+      "monitor": {
+        "elapsedSeconds": 20.0264884,
+        "cpuSeconds": 47.5,
+        "workingSetBytes": 50110464,
+        "privateBytes": 65802240
+      },
+      "game": null
+    }
+  ]
+}

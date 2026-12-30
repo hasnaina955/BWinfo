@@ -1,0 +1,17 @@
+[
+  {
+    "trial": 1,
+    "app": "HWiNFO64",
+    "result": "Timed 2664 gametics in 78 realtics = 1195.4 frames per second"
+  },
+  {
+    "trial": 2,
+    "app": "HWiNFO64",
+    "result": "Timed 2664 gametics in 71 realtics = 1313.2 frames per second"
+  },
+  {
+    "trial": 3,
+    "app": "HWiNFO64",
+    "result": "Timed 2664 gametics in 73 realtics = 1277.3 frames per second"
+  }
+]

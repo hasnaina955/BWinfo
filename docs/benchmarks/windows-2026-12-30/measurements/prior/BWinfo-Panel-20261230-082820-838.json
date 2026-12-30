@@ -1,0 +1,407 @@
+{
+  "source": "process-counters",
+  "os": "Microsoft Windows NT 10.0.26300.0",
+  "logicalProcessors": 12,
+  "executableBytes": 2967040,
+  "executableVersion": "0.1.1.0",
+  "executableSha256": "C7E29C1ABC1D95FDC10943BE156689CCD30AE2EDD8F3E6522D98775034DA1371",
+  "warmupSeconds": 15,
+  "elapsedSeconds": 60.0150414,
+  "samples": 60,
+  "cpuSeconds": 0.296875,
+  "meanCpuOneCorePercent": 0.4946676584313745,
+  "workingSetBytes": {
+    "median": 28198912.0,
+    "p95": 28233728.0,
+    "max": 28237824.0
+  },
+  "privateBytes": {
+    "median": 10461184.0,
+    "p95": 10493952.0,
+    "max": 10493952.0
+  },
+  "rawSamples": [
+    {
+      "elapsedSeconds": 1.0024071,
+      "cpuSeconds": 0.015625,
+      "workingSetBytes": 28155904,
+      "privateBytes": 10428416
+    },
+    {
+      "elapsedSeconds": 2.0123315,
+      "cpuSeconds": 0.03125,
+      "workingSetBytes": 28164096,
+      "privateBytes": 10428416
+    },
+    {
+      "elapsedSeconds": 3.0141703,
+      "cpuSeconds": 0.03125,
+      "workingSetBytes": 28164096,
+      "privateBytes": 10428416
+    },
+    {
+      "elapsedSeconds": 4.0063053,
+      "cpuSeconds": 0.046875,
+      "workingSetBytes": 28168192,
+      "privateBytes": 10428416
+    },
+    {
+      "elapsedSeconds": 5.001282,
+      "cpuSeconds": 0.0625,
+      "workingSetBytes": 28168192,
+      "privateBytes": 10428416
+    },
+    {
+      "elapsedSeconds": 6.0137819,
+      "cpuSeconds": 0.0625,
+      "workingSetBytes": 28168192,
+      "privateBytes": 10428416
+    },
+    {
+      "elapsedSeconds": 7.00539,
+      "cpuSeconds": 0.0625,
+      "workingSetBytes": 28168192,
+      "privateBytes": 10428416
+    },
+    {
+      "elapsedSeconds": 8.0003491,
+      "cpuSeconds": 0.0625,
+      "workingSetBytes": 28168192,
+      "privateBytes": 10428416
+    },
+    {
+      "elapsedSeconds": 9.0145919,
+      "cpuSeconds": 0.0625,
+      "workingSetBytes": 28168192,
+      "privateBytes": 10428416
+    },
+    {
+      "elapsedSeconds": 10.0109699,
+      "cpuSeconds": 0.078125,
+      "workingSetBytes": 28180480,
+      "privateBytes": 10428416
+    },
+    {
+      "elapsedSeconds": 11.0243837,
+      "cpuSeconds": 0.078125,
+      "workingSetBytes": 28180480,
+      "privateBytes": 10428416
+    },
+    {
+      "elapsedSeconds": 12.005636,
+      "cpuSeconds": 0.078125,
+      "workingSetBytes": 28180480,
+      "privateBytes": 10428416
+    },
+    {
+      "elapsedSeconds": 13.020607,
+      "cpuSeconds": 0.078125,
+      "workingSetBytes": 28180480,
+      "privateBytes": 10428416
+    },
+    {
+      "elapsedSeconds": 14.0084034,
+      "cpuSeconds": 0.09375,
+      "workingSetBytes": 28217344,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 15.0188948,
+      "cpuSeconds": 0.09375,
+      "workingSetBytes": 28217344,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 16.0100909,
+      "cpuSeconds": 0.109375,
+      "workingSetBytes": 28217344,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 17.0219515,
+      "cpuSeconds": 0.109375,
+      "workingSetBytes": 28217344,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 18.0135958,
+      "cpuSeconds": 0.109375,
+      "workingSetBytes": 28217344,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 19.0106554,
+      "cpuSeconds": 0.109375,
+      "workingSetBytes": 28217344,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 20.015173,
+      "cpuSeconds": 0.125,
+      "workingSetBytes": 28217344,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 21.0141848,
+      "cpuSeconds": 0.125,
+      "workingSetBytes": 28217344,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 22.013033,
+      "cpuSeconds": 0.125,
+      "workingSetBytes": 28217344,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 23.0078077,
+      "cpuSeconds": 0.125,
+      "workingSetBytes": 28217344,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 24.0008088,
+      "cpuSeconds": 0.125,
+      "workingSetBytes": 28217344,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 25.0092336,
+      "cpuSeconds": 0.140625,
+      "workingSetBytes": 28217344,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 26.0262447,
+      "cpuSeconds": 0.140625,
+      "workingSetBytes": 28217344,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 27.0137335,
+      "cpuSeconds": 0.140625,
+      "workingSetBytes": 28217344,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 28.0091014,
+      "cpuSeconds": 0.15625,
+      "workingSetBytes": 28229632,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 29.0230393,
+      "cpuSeconds": 0.171875,
+      "workingSetBytes": 28229632,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 30.0158755,
+      "cpuSeconds": 0.171875,
+      "workingSetBytes": 28229632,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 31.0109438,
+      "cpuSeconds": 0.1875,
+      "workingSetBytes": 28229632,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 32.0142331,
+      "cpuSeconds": 0.203125,
+      "workingSetBytes": 28229632,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 33.0114046,
+      "cpuSeconds": 0.203125,
+      "workingSetBytes": 28229632,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 34.0093728,
+      "cpuSeconds": 0.21875,
+      "workingSetBytes": 28233728,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 35.0217744,
+      "cpuSeconds": 0.21875,
+      "workingSetBytes": 28233728,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 36.008474,
+      "cpuSeconds": 0.21875,
+      "workingSetBytes": 28233728,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 37.0157906,
+      "cpuSeconds": 0.21875,
+      "workingSetBytes": 28233728,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 38.011325,
+      "cpuSeconds": 0.21875,
+      "workingSetBytes": 28233728,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 39.0091227,
+      "cpuSeconds": 0.21875,
+      "workingSetBytes": 28233728,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 40.0135012,
+      "cpuSeconds": 0.21875,
+      "workingSetBytes": 28233728,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 41.0082735,
+      "cpuSeconds": 0.21875,
+      "workingSetBytes": 28233728,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 42.026218,
+      "cpuSeconds": 0.21875,
+      "workingSetBytes": 28233728,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 43.0090258,
+      "cpuSeconds": 0.21875,
+      "workingSetBytes": 28237824,
+      "privateBytes": 10493952
+    },
+    {
+      "elapsedSeconds": 44.024043,
+      "cpuSeconds": 0.21875,
+      "workingSetBytes": 28155904,
+      "privateBytes": 10387456
+    },
+    {
+      "elapsedSeconds": 45.0165276,
+      "cpuSeconds": 0.21875,
+      "workingSetBytes": 28155904,
+      "privateBytes": 10387456
+    },
+    {
+      "elapsedSeconds": 46.0104361,
+      "cpuSeconds": 0.234375,
+      "workingSetBytes": 28155904,
+      "privateBytes": 10387456
+    },
+    {
+      "elapsedSeconds": 47.0226281,
+      "cpuSeconds": 0.234375,
+      "workingSetBytes": 28155904,
+      "privateBytes": 10387456
+    },
+    {
+      "elapsedSeconds": 48.0052005,
+      "cpuSeconds": 0.234375,
+      "workingSetBytes": 28155904,
+      "privateBytes": 10387456
+    },
+    {
+      "elapsedSeconds": 49.0134785,
+      "cpuSeconds": 0.25,
+      "workingSetBytes": 28155904,
+      "privateBytes": 10387456
+    },
+    {
+      "elapsedSeconds": 50.0102673,
+      "cpuSeconds": 0.25,
+      "workingSetBytes": 28155904,
+      "privateBytes": 10387456
+    },
+    {
+      "elapsedSeconds": 51.022288,
+      "cpuSeconds": 0.25,
+      "workingSetBytes": 28155904,
+      "privateBytes": 10387456
+    },
+    {
+      "elapsedSeconds": 52.0255646,
+      "cpuSeconds": 0.25,
+      "workingSetBytes": 28155904,
+      "privateBytes": 10387456
+    },
+    {
+      "elapsedSeconds": 53.0082997,
+      "cpuSeconds": 0.265625,
+      "workingSetBytes": 28155904,
+      "privateBytes": 10387456
+    },
+    {
+      "elapsedSeconds": 54.0204891,
+      "cpuSeconds": 0.265625,
+      "workingSetBytes": 28155904,
+      "privateBytes": 10387456
+    },
+    {
+      "elapsedSeconds": 55.002211,
+      "cpuSeconds": 0.265625,
+      "workingSetBytes": 28155904,
+      "privateBytes": 10387456
+    },
+    {
+      "elapsedSeconds": 56.0150581,
+      "cpuSeconds": 0.28125,
+      "workingSetBytes": 28168192,
+      "privateBytes": 10387456
+    },
+    {
+      "elapsedSeconds": 57.0012063,
+      "cpuSeconds": 0.28125,
+      "workingSetBytes": 28168192,
+      "privateBytes": 10387456
+    },
+    {
+      "elapsedSeconds": 58.0056305,
+      "cpuSeconds": 0.296875,
+      "workingSetBytes": 28168192,
+      "privateBytes": 10387456
+    },
+    {
+      "elapsedSeconds": 59.0054646,
+      "cpuSeconds": 0.296875,
+      "workingSetBytes": 28168192,
+      "privateBytes": 10387456
+    },
+    {
+      "elapsedSeconds": 60.0150414,
+      "cpuSeconds": 0.296875,
+      "workingSetBytes": 28168192,
+      "privateBytes": 10387456
+    }
+  ],
+  "application": "bwinfo",
+  "configuredIntervalMs": 1500,
+  "recordedUtc": "2026-12-30T08:31:09.0042495Z",
+  "view": "Panel",
+  "launches": [
+    {
+      "trial": 1,
+      "windowMs": 148,
+      "populatedMs": 1828
+    },
+    {
+      "trial": 2,
+      "windowMs": 77,
+      "populatedMs": 1755
+    },
+    {
+      "trial": 3,
+      "windowMs": 75,
+      "populatedMs": 1858
+    }
+  ],
+  "finalPrivateWorkingSetBytes": 7249920
+}

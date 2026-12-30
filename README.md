@@ -9,7 +9,7 @@
 
 **A native hardware monitor for Windows and Linux, built with [Blood](https://blood-lang.org/).** Watch live sensors, record a workload, then step through the exact moment a temperature or power reading crossed a limit.
 
-**[Download bwinfo.exe](https://github.com/hasnaina955/BWinfo/releases/latest/download/bwinfo.exe)** · [Watch Redline · 28 seconds](https://github.com/hasnaina955/BWinfo/raw/refs/heads/main/docs/redline/Redline.mp4) · [Hardware coverage](docs/coverage.md) · [CLI](#cli) · [Build from source](#building--testing)
+**[Download bwinfo.exe](https://github.com/hasnaina955/BWinfo/releases/latest/download/bwinfo.exe)** · [Watch Redline · 28 seconds](https://github.com/hasnaina955/BWinfo/raw/refs/heads/main/docs/redline/Redline.mp4) · [Windows benchmarks](docs/benchmarks/windows-2026-12-30/README.md) · [Hardware coverage](docs/coverage.md) · [CLI](#cli) · [Build from source](#building--testing)
 
 ## Get BWinfo 0.1.0
 
@@ -43,6 +43,10 @@ Watch the GPU junction cross **85 °C twice** and peak at **93 °C**. Press **Sp
 </details>
 
 The screenshots and [Bloodshot film](docs/redline/README.md) use a simulated workstation. See the [measurements](docs/redline/comparison/README.md) for the Windows executable sizes and the Linux probe benchmark.
+
+## Windows performance
+
+In a [Windows 11 comparison with HWiNFO64](docs/benchmarks/windows-2026-12-30/README.md), the development dashboard used **40.20 MiB** of resident memory, down from **91.88 MiB** in the previous build. The dashboard and optional sensor helper together used **74.51 MiB** in a separate trial. The report also covers startup, CLI, sensor completeness, compression and games. Sensor coverage and polling differed between applications.
 
 ## Windows x64
 

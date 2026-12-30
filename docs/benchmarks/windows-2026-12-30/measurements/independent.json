@@ -1,0 +1,1122 @@
+[
+  [
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/0",
+      "kind": "board-volt",
+      "label": "LHM Board +12V",
+      "value": "11.952 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/1",
+      "kind": "board-volt",
+      "label": "LHM Board +5V",
+      "value": "4.640 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/2",
+      "kind": "board-volt",
+      "label": "LHM Board Vcore",
+      "value": "1.106 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/3",
+      "kind": "board-volt",
+      "label": "LHM Board Voltage #1",
+      "value": "0.674 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/4",
+      "kind": "board-volt",
+      "label": "LHM Board DIMM",
+      "value": "2.608 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/5",
+      "kind": "board-volt",
+      "label": "LHM Board CPU I/O",
+      "value": "0.728 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/6",
+      "kind": "board-volt",
+      "label": "LHM Board CPU System Agent",
+      "value": "0.664 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/7",
+      "kind": "board-volt",
+      "label": "LHM Board Voltage #2",
+      "value": "1.496 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/8",
+      "kind": "board-volt",
+      "label": "LHM Board AVCC3",
+      "value": "3.132 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/9",
+      "kind": "board-volt",
+      "label": "LHM Board CPU Termination",
+      "value": "1.828 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/11",
+      "kind": "board-volt",
+      "label": "LHM Board VSB",
+      "value": "3.348 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/12",
+      "kind": "board-volt",
+      "label": "LHM Board AVSB",
+      "value": "3.348 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/0",
+      "kind": "board-temp",
+      "label": "LHM Board CPU",
+      "value": "73.0 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/1",
+      "kind": "board-temp",
+      "label": "LHM Board System",
+      "value": "46.0 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/2",
+      "kind": "board-temp",
+      "label": "LHM Board VRM MOS",
+      "value": "51.0 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/3",
+      "kind": "board-temp",
+      "label": "LHM Board PCH",
+      "value": "45.5 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/4",
+      "kind": "board-temp",
+      "label": "LHM Board CPU Socket",
+      "value": "47.5 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/5",
+      "kind": "board-temp",
+      "label": "LHM Board PCIe x1",
+      "value": "41.5 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/fan/1",
+      "kind": "board-fan",
+      "label": "LHM Board Pump Fan",
+      "value": "2222 RPM"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/fan/2",
+      "kind": "board-fan",
+      "label": "LHM Board System Fan #1",
+      "value": "1843 RPM"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/fan/3",
+      "kind": "board-fan",
+      "label": "LHM Board System Fan #2",
+      "value": "1160 RPM"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/0",
+      "kind": "cpu-power",
+      "label": "LHM CPU Package",
+      "value": "53.0 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/1",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #1 (SMU)",
+      "value": "7.5 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/2",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #1 VID",
+      "value": "1.300 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/2",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #2 (SMU)",
+      "value": "7.3 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/3",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #2 VID",
+      "value": "1.294 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/3",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #3 (SMU)",
+      "value": "7.6 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/4",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #3 VID",
+      "value": "1.300 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/4",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #4 (SMU)",
+      "value": "7.7 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/5",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #4 VID",
+      "value": "1.294 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/5",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #5 (SMU)",
+      "value": "7.6 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/6",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #5 VID",
+      "value": "1.306 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/6",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #6 (SMU)",
+      "value": "7.1 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/7",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #6 VID",
+      "value": "1.300 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/temperature/2",
+      "kind": "cpu-temp",
+      "label": "LHM CPU Core (Tctl/Tdie)",
+      "value": "73.9 °C"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/0",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core (SVI2 TFN)",
+      "value": "1.550 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/1",
+      "kind": "cpu-volt",
+      "label": "LHM CPU SoC (SVI2 TFN)",
+      "value": "1.550 V"
+    }
+  ],
+  [
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/0",
+      "kind": "board-volt",
+      "label": "LHM Board +12V",
+      "value": "12.048 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/1",
+      "kind": "board-volt",
+      "label": "LHM Board +5V",
+      "value": "4.800 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/2",
+      "kind": "board-volt",
+      "label": "LHM Board Vcore",
+      "value": "1.102 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/3",
+      "kind": "board-volt",
+      "label": "LHM Board Voltage #1",
+      "value": "0.676 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/4",
+      "kind": "board-volt",
+      "label": "LHM Board DIMM",
+      "value": "2.688 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/5",
+      "kind": "board-volt",
+      "label": "LHM Board CPU I/O",
+      "value": "0.724 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/6",
+      "kind": "board-volt",
+      "label": "LHM Board CPU System Agent",
+      "value": "0.662 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/7",
+      "kind": "board-volt",
+      "label": "LHM Board Voltage #2",
+      "value": "1.514 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/8",
+      "kind": "board-volt",
+      "label": "LHM Board AVCC3",
+      "value": "3.184 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/9",
+      "kind": "board-volt",
+      "label": "LHM Board CPU Termination",
+      "value": "1.826 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/11",
+      "kind": "board-volt",
+      "label": "LHM Board VSB",
+      "value": "3.348 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/12",
+      "kind": "board-volt",
+      "label": "LHM Board AVSB",
+      "value": "3.348 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/0",
+      "kind": "board-temp",
+      "label": "LHM Board CPU",
+      "value": "74.0 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/1",
+      "kind": "board-temp",
+      "label": "LHM Board System",
+      "value": "46.0 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/2",
+      "kind": "board-temp",
+      "label": "LHM Board VRM MOS",
+      "value": "51.0 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/3",
+      "kind": "board-temp",
+      "label": "LHM Board PCH",
+      "value": "45.5 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/4",
+      "kind": "board-temp",
+      "label": "LHM Board CPU Socket",
+      "value": "48.0 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/5",
+      "kind": "board-temp",
+      "label": "LHM Board PCIe x1",
+      "value": "41.5 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/fan/1",
+      "kind": "board-fan",
+      "label": "LHM Board Pump Fan",
+      "value": "2255 RPM"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/fan/2",
+      "kind": "board-fan",
+      "label": "LHM Board System Fan #1",
+      "value": "1895 RPM"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/fan/3",
+      "kind": "board-fan",
+      "label": "LHM Board System Fan #2",
+      "value": "1174 RPM"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/0",
+      "kind": "cpu-power",
+      "label": "LHM CPU Package",
+      "value": "30.1 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/1",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #1 (SMU)",
+      "value": "6.2 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/2",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #1 VID",
+      "value": "1.344 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/2",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #2 (SMU)",
+      "value": "4.6 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/3",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #2 VID",
+      "value": "1.344 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/3",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #3 (SMU)",
+      "value": "2.7 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/4",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #3 VID",
+      "value": "1.337 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/4",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #4 (SMU)",
+      "value": "1.7 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/5",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #4 VID",
+      "value": "1.337 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/5",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #5 (SMU)",
+      "value": "3.8 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/6",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #5 VID",
+      "value": "1.337 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/6",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #6 (SMU)",
+      "value": "2.2 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/7",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #6 VID",
+      "value": "1.337 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/temperature/2",
+      "kind": "cpu-temp",
+      "label": "LHM CPU Core (Tctl/Tdie)",
+      "value": "74.6 °C"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/0",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core (SVI2 TFN)",
+      "value": "1.550 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/1",
+      "kind": "cpu-volt",
+      "label": "LHM CPU SoC (SVI2 TFN)",
+      "value": "1.550 V"
+    }
+  ],
+  [
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/0",
+      "kind": "board-volt",
+      "label": "LHM Board +12V",
+      "value": "12.024 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/1",
+      "kind": "board-volt",
+      "label": "LHM Board +5V",
+      "value": "4.780 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/2",
+      "kind": "board-volt",
+      "label": "LHM Board Vcore",
+      "value": "1.102 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/3",
+      "kind": "board-volt",
+      "label": "LHM Board Voltage #1",
+      "value": "0.676 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/4",
+      "kind": "board-volt",
+      "label": "LHM Board DIMM",
+      "value": "2.692 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/5",
+      "kind": "board-volt",
+      "label": "LHM Board CPU I/O",
+      "value": "0.724 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/6",
+      "kind": "board-volt",
+      "label": "LHM Board CPU System Agent",
+      "value": "0.662 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/7",
+      "kind": "board-volt",
+      "label": "LHM Board Voltage #2",
+      "value": "1.514 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/8",
+      "kind": "board-volt",
+      "label": "LHM Board AVCC3",
+      "value": "3.192 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/9",
+      "kind": "board-volt",
+      "label": "LHM Board CPU Termination",
+      "value": "1.826 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/11",
+      "kind": "board-volt",
+      "label": "LHM Board VSB",
+      "value": "3.348 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/12",
+      "kind": "board-volt",
+      "label": "LHM Board AVSB",
+      "value": "3.348 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/0",
+      "kind": "board-temp",
+      "label": "LHM Board CPU",
+      "value": "74.0 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/1",
+      "kind": "board-temp",
+      "label": "LHM Board System",
+      "value": "46.5 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/2",
+      "kind": "board-temp",
+      "label": "LHM Board VRM MOS",
+      "value": "51.0 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/3",
+      "kind": "board-temp",
+      "label": "LHM Board PCH",
+      "value": "45.5 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/4",
+      "kind": "board-temp",
+      "label": "LHM Board CPU Socket",
+      "value": "48.0 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/5",
+      "kind": "board-temp",
+      "label": "LHM Board PCIe x1",
+      "value": "41.5 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/fan/1",
+      "kind": "board-fan",
+      "label": "LHM Board Pump Fan",
+      "value": "2238 RPM"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/fan/2",
+      "kind": "board-fan",
+      "label": "LHM Board System Fan #1",
+      "value": "1883 RPM"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/fan/3",
+      "kind": "board-fan",
+      "label": "LHM Board System Fan #2",
+      "value": "1181 RPM"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/0",
+      "kind": "cpu-power",
+      "label": "LHM CPU Package",
+      "value": "26.4 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/1",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #1 (SMU)",
+      "value": "5.9 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/2",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #1 VID",
+      "value": "1.337 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/2",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #2 (SMU)",
+      "value": "5.6 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/3",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #2 VID",
+      "value": "1.337 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/3",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #3 (SMU)",
+      "value": "2.1 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/4",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #3 VID",
+      "value": "1.337 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/4",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #4 (SMU)",
+      "value": "1.3 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/5",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #4 VID",
+      "value": "1.337 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/5",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #5 (SMU)",
+      "value": "1.0 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/6",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #5 VID",
+      "value": "1.337 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/6",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #6 (SMU)",
+      "value": "1.9 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/7",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #6 VID",
+      "value": "1.337 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/temperature/2",
+      "kind": "cpu-temp",
+      "label": "LHM CPU Core (Tctl/Tdie)",
+      "value": "74.6 °C"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/0",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core (SVI2 TFN)",
+      "value": "1.550 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/1",
+      "kind": "cpu-volt",
+      "label": "LHM CPU SoC (SVI2 TFN)",
+      "value": "1.550 V"
+    }
+  ],
+  [
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/0",
+      "kind": "board-volt",
+      "label": "LHM Board +12V",
+      "value": "12.024 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/1",
+      "kind": "board-volt",
+      "label": "LHM Board +5V",
+      "value": "4.730 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/2",
+      "kind": "board-volt",
+      "label": "LHM Board Vcore",
+      "value": "1.104 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/3",
+      "kind": "board-volt",
+      "label": "LHM Board Voltage #1",
+      "value": "0.674 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/4",
+      "kind": "board-volt",
+      "label": "LHM Board DIMM",
+      "value": "2.664 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/5",
+      "kind": "board-volt",
+      "label": "LHM Board CPU I/O",
+      "value": "0.724 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/6",
+      "kind": "board-volt",
+      "label": "LHM Board CPU System Agent",
+      "value": "0.662 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/7",
+      "kind": "board-volt",
+      "label": "LHM Board Voltage #2",
+      "value": "1.504 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/8",
+      "kind": "board-volt",
+      "label": "LHM Board AVCC3",
+      "value": "3.152 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/9",
+      "kind": "board-volt",
+      "label": "LHM Board CPU Termination",
+      "value": "1.826 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/11",
+      "kind": "board-volt",
+      "label": "LHM Board VSB",
+      "value": "3.352 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/12",
+      "kind": "board-volt",
+      "label": "LHM Board AVSB",
+      "value": "3.348 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/0",
+      "kind": "board-temp",
+      "label": "LHM Board CPU",
+      "value": "74.0 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/1",
+      "kind": "board-temp",
+      "label": "LHM Board System",
+      "value": "46.0 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/2",
+      "kind": "board-temp",
+      "label": "LHM Board VRM MOS",
+      "value": "50.5 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/3",
+      "kind": "board-temp",
+      "label": "LHM Board PCH",
+      "value": "45.5 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/4",
+      "kind": "board-temp",
+      "label": "LHM Board CPU Socket",
+      "value": "48.0 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/5",
+      "kind": "board-temp",
+      "label": "LHM Board PCIe x1",
+      "value": "41.5 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/fan/1",
+      "kind": "board-fan",
+      "label": "LHM Board Pump Fan",
+      "value": "2234 RPM"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/fan/2",
+      "kind": "board-fan",
+      "label": "LHM Board System Fan #1",
+      "value": "1898 RPM"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/fan/3",
+      "kind": "board-fan",
+      "label": "LHM Board System Fan #2",
+      "value": "1174 RPM"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/0",
+      "kind": "cpu-power",
+      "label": "LHM CPU Package",
+      "value": "38.2 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/1",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #1 (SMU)",
+      "value": "6.9 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/2",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #1 VID",
+      "value": "1.344 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/2",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #2 (SMU)",
+      "value": "6.5 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/3",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #2 VID",
+      "value": "1.344 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/3",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #3 (SMU)",
+      "value": "5.6 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/4",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #3 VID",
+      "value": "1.344 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/4",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #4 (SMU)",
+      "value": "3.9 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/5",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #4 VID",
+      "value": "1.344 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/5",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #5 (SMU)",
+      "value": "3.5 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/6",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #5 VID",
+      "value": "1.344 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/6",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #6 (SMU)",
+      "value": "4.9 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/7",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #6 VID",
+      "value": "1.344 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/temperature/2",
+      "kind": "cpu-temp",
+      "label": "LHM CPU Core (Tctl/Tdie)",
+      "value": "74.3 °C"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/0",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core (SVI2 TFN)",
+      "value": "1.550 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/1",
+      "kind": "cpu-volt",
+      "label": "LHM CPU SoC (SVI2 TFN)",
+      "value": "1.550 V"
+    }
+  ],
+  [
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/0",
+      "kind": "board-volt",
+      "label": "LHM Board +12V",
+      "value": "12.024 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/1",
+      "kind": "board-volt",
+      "label": "LHM Board +5V",
+      "value": "4.750 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/2",
+      "kind": "board-volt",
+      "label": "LHM Board Vcore",
+      "value": "1.104 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/3",
+      "kind": "board-volt",
+      "label": "LHM Board Voltage #1",
+      "value": "0.676 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/4",
+      "kind": "board-volt",
+      "label": "LHM Board DIMM",
+      "value": "2.684 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/5",
+      "kind": "board-volt",
+      "label": "LHM Board CPU I/O",
+      "value": "0.722 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/6",
+      "kind": "board-volt",
+      "label": "LHM Board CPU System Agent",
+      "value": "0.662 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/7",
+      "kind": "board-volt",
+      "label": "LHM Board Voltage #2",
+      "value": "1.504 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/8",
+      "kind": "board-volt",
+      "label": "LHM Board AVCC3",
+      "value": "3.136 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/9",
+      "kind": "board-volt",
+      "label": "LHM Board CPU Termination",
+      "value": "1.826 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/11",
+      "kind": "board-volt",
+      "label": "LHM Board VSB",
+      "value": "3.348 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/voltage/12",
+      "kind": "board-volt",
+      "label": "LHM Board AVSB",
+      "value": "3.348 V"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/0",
+      "kind": "board-temp",
+      "label": "LHM Board CPU",
+      "value": "74.0 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/1",
+      "kind": "board-temp",
+      "label": "LHM Board System",
+      "value": "46.0 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/2",
+      "kind": "board-temp",
+      "label": "LHM Board VRM MOS",
+      "value": "50.5 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/3",
+      "kind": "board-temp",
+      "label": "LHM Board PCH",
+      "value": "45.5 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/4",
+      "kind": "board-temp",
+      "label": "LHM Board CPU Socket",
+      "value": "48.0 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/temperature/5",
+      "kind": "board-temp",
+      "label": "LHM Board PCIe x1",
+      "value": "41.5 °C"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/fan/1",
+      "kind": "board-fan",
+      "label": "LHM Board Pump Fan",
+      "value": "2238 RPM"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/fan/2",
+      "kind": "board-fan",
+      "label": "LHM Board System Fan #1",
+      "value": "1892 RPM"
+    },
+    {
+      "name": "lhm/lpc/nct6687d/0/fan/3",
+      "kind": "board-fan",
+      "label": "LHM Board System Fan #2",
+      "value": "1170 RPM"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/0",
+      "kind": "cpu-power",
+      "label": "LHM CPU Package",
+      "value": "38.8 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/1",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #1 (SMU)",
+      "value": "6.6 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/2",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #1 VID",
+      "value": "1.312 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/2",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #2 (SMU)",
+      "value": "6.6 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/3",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #2 VID",
+      "value": "1.325 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/3",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #3 (SMU)",
+      "value": "5.8 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/4",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #3 VID",
+      "value": "1.319 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/4",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #4 (SMU)",
+      "value": "3.5 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/5",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #4 VID",
+      "value": "1.319 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/5",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #5 (SMU)",
+      "value": "3.0 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/6",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #5 VID",
+      "value": "1.319 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/power/6",
+      "kind": "cpu-power",
+      "label": "LHM CPU Core #6 (SMU)",
+      "value": "4.5 W"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/7",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core #6 VID",
+      "value": "1.319 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/temperature/2",
+      "kind": "cpu-temp",
+      "label": "LHM CPU Core (Tctl/Tdie)",
+      "value": "74.1 °C"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/0",
+      "kind": "cpu-volt",
+      "label": "LHM CPU Core (SVI2 TFN)",
+      "value": "1.550 V"
+    },
+    {
+      "name": "lhm/amdcpu/0/voltage/1",
+      "kind": "cpu-volt",
+      "label": "LHM CPU SoC (SVI2 TFN)",
+      "value": "1.550 V"
+    }
+  ]
+]

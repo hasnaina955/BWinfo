@@ -1,0 +1,129 @@
+{
+  "source": "process-counters",
+  "os": "Microsoft Windows NT 10.0.26300.0",
+  "logicalProcessors": 12,
+  "executableBytes": 2967040,
+  "executableVersion": "0.1.1.0",
+  "executableSha256": "C7E29C1ABC1D95FDC10943BE156689CCD30AE2EDD8F3E6522D98775034DA1371",
+  "warmupSeconds": 3,
+  "elapsedSeconds": 15.0160914,
+  "samples": 15,
+  "cpuSeconds": 0.71875,
+  "meanCpuOneCorePercent": 4.786531866741301,
+  "workingSetBytes": {
+    "median": 100438016.0,
+    "p95": 100515840.0,
+    "max": 100515840.0
+  },
+  "privateBytes": {
+    "median": 109760512.0,
+    "p95": 109764608.0,
+    "max": 109764608.0
+  },
+  "rawSamples": [
+    {
+      "elapsedSeconds": 1.0139839,
+      "cpuSeconds": 0.03125,
+      "workingSetBytes": 100302848,
+      "privateBytes": 109764608
+    },
+    {
+      "elapsedSeconds": 2.0110134,
+      "cpuSeconds": 0.078125,
+      "workingSetBytes": 100376576,
+      "privateBytes": 109760512
+    },
+    {
+      "elapsedSeconds": 3.0126561,
+      "cpuSeconds": 0.140625,
+      "workingSetBytes": 100384768,
+      "privateBytes": 109760512
+    },
+    {
+      "elapsedSeconds": 4.0105746,
+      "cpuSeconds": 0.203125,
+      "workingSetBytes": 100384768,
+      "privateBytes": 109760512
+    },
+    {
+      "elapsedSeconds": 5.0070615,
+      "cpuSeconds": 0.234375,
+      "workingSetBytes": 100454400,
+      "privateBytes": 109760512
+    },
+    {
+      "elapsedSeconds": 6.0186576,
+      "cpuSeconds": 0.296875,
+      "workingSetBytes": 100466688,
+      "privateBytes": 109760512
+    },
+    {
+      "elapsedSeconds": 7.0150972,
+      "cpuSeconds": 0.34375,
+      "workingSetBytes": 100478976,
+      "privateBytes": 109760512
+    },
+    {
+      "elapsedSeconds": 8.0104076,
+      "cpuSeconds": 0.390625,
+      "workingSetBytes": 100483072,
+      "privateBytes": 109760512
+    },
+    {
+      "elapsedSeconds": 9.0082658,
+      "cpuSeconds": 0.421875,
+      "workingSetBytes": 100487168,
+      "privateBytes": 109760512
+    },
+    {
+      "elapsedSeconds": 10.0208854,
+      "cpuSeconds": 0.546875,
+      "workingSetBytes": 100515840,
+      "privateBytes": 109760512
+    },
+    {
+      "elapsedSeconds": 11.0072307,
+      "cpuSeconds": 0.578125,
+      "workingSetBytes": 100065280,
+      "privateBytes": 109674496
+    },
+    {
+      "elapsedSeconds": 12.0204644,
+      "cpuSeconds": 0.59375,
+      "workingSetBytes": 100139008,
+      "privateBytes": 109678592
+    },
+    {
+      "elapsedSeconds": 13.0079211,
+      "cpuSeconds": 0.640625,
+      "workingSetBytes": 100372480,
+      "privateBytes": 109690880
+    },
+    {
+      "elapsedSeconds": 14.0089759,
+      "cpuSeconds": 0.6875,
+      "workingSetBytes": 100438016,
+      "privateBytes": 109690880
+    },
+    {
+      "elapsedSeconds": 15.0160914,
+      "cpuSeconds": 0.71875,
+      "workingSetBytes": 100438016,
+      "privateBytes": 109690880
+    }
+  ],
+  "application": "bwinfo",
+  "configuredIntervalMs": 1500,
+  "recordedUtc": "2026-12-30T09:08:07.7763859Z",
+  "view": "Dashboard",
+  "launches": [
+    {
+      "trial": 1,
+      "windowMs": 370,
+      "firstDataMs": null,
+      "populatedMs": 1642,
+      "pdhPrimedMs": null
+    }
+  ],
+  "finalPrivateWorkingSetBytes": 67096576
+}

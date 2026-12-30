@@ -1,0 +1,11 @@
+{
+  "count": 38,
+  "kinds": {
+    "board-volt": 13,
+    "board-temp": 6,
+    "board-fan": 3,
+    "cpu-power": 7,
+    "cpu-volt": 8,
+    "cpu-temp": 1
+  }
+}

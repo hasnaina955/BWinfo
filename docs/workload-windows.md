@@ -1,5 +1,7 @@
 # Windows workload comparisons
 
+See the [30 December 2026 benchmark and raw observations](benchmarks/windows-2026-12-30/README.md) for a worked example.
+
 Use [workload-windows.ps1](../tools/workload-windows.ps1) in PowerShell 7.4 or newer on Windows. Each invocation measures one application or a control with both monitors closed. Choose a private local output directory. The script writes a separate JSON file per trial and returns its path.
 
 ## Sensor helper costs

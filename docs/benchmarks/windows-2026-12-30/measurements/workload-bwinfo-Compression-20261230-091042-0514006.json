@@ -1,0 +1,405 @@
+{
+  "source": "windows-workload-v1",
+  "status": "complete",
+  "stage": "finished",
+  "application": "bwinfo",
+  "workload": "Compression",
+  "configuredIntervalMs": 1500,
+  "requestedSeconds": 30,
+  "warmupSeconds": 3,
+  "logicalProcessors": 12,
+  "os": "Microsoft Windows NT 10.0.26300.0",
+  "runtime": "10.0.16",
+  "view": "Dashboard",
+  "executableSha256": "5784D47B4139E22ED8897CAE0BF828AA226157ACF90D155584AD0CD20A3861B9",
+  "monitor": {
+    "cpuSeconds": 0.453125,
+    "meanCpuOneCorePercent": 1.509593148380385,
+    "intervalCpuOneCorePercent": {
+      "mean": 1.5115704363185203,
+      "sampleStdDev": 2.2303871140778404,
+      "median": 1.552163172926965,
+      "p95": 4.730136981739717,
+      "max": 10.935518484050728
+    },
+    "workingSetBytes": {
+      "mean": 42439316.64516129,
+      "sampleStdDev": 272290.2517302138,
+      "median": 42504192.0,
+      "p95": 42811392.0,
+      "max": 42811392.0,
+      "first": 42008576,
+      "last": 42811392,
+      "deltaBytes": 802816
+    },
+    "privateBytes": {
+      "mean": 34893824.0,
+      "sampleStdDev": 0.0,
+      "median": 34893824.0,
+      "p95": 34893824.0,
+      "max": 34893824.0,
+      "first": 34893824,
+      "last": 34893824,
+      "deltaBytes": 0
+    }
+  },
+  "game": null,
+  "work": {
+    "unit": "MiB",
+    "completed": 1246,
+    "unitsPerSecond": 41.53333333333333,
+    "missedFrameSlots": null,
+    "unitDurationMs": {
+      "mean": 24.057130096308175,
+      "sampleStdDev": 1.9171531649130487,
+      "median": 23.31515000000195,
+      "p95": 28.610499999999206,
+      "max": 35.19589999999795
+    }
+  },
+  "rawSamples": [
+    {
+      "elapsedSeconds": 0.0,
+      "completedUnits": 0,
+      "monitor": {
+        "elapsedSeconds": 0.0,
+        "cpuSeconds": 1.890625,
+        "workingSetBytes": 42008576,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 1.0163975,
+      "completedUnits": 43,
+      "monitor": {
+        "elapsedSeconds": 1.0220638,
+        "cpuSeconds": 1.890625,
+        "workingSetBytes": 42008576,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 2.0176291,
+      "completedUnits": 85,
+      "monitor": {
+        "elapsedSeconds": 2.023135,
+        "cpuSeconds": 1.90625,
+        "workingSetBytes": 42012672,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 3.0198634,
+      "completedUnits": 122,
+      "monitor": {
+        "elapsedSeconds": 3.0253201,
+        "cpuSeconds": 1.90625,
+        "workingSetBytes": 42016768,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 4.012042,
+      "completedUnits": 165,
+      "monitor": {
+        "elapsedSeconds": 4.0175763,
+        "cpuSeconds": 1.90625,
+        "workingSetBytes": 42016768,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 5.0222443,
+      "completedUnits": 208,
+      "monitor": {
+        "elapsedSeconds": 5.027962,
+        "cpuSeconds": 1.921875,
+        "workingSetBytes": 42020864,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 6.0093575,
+      "completedUnits": 250,
+      "monitor": {
+        "elapsedSeconds": 6.01403,
+        "cpuSeconds": 1.9375,
+        "workingSetBytes": 42024960,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 7.0056682,
+      "completedUnits": 293,
+      "monitor": {
+        "elapsedSeconds": 7.0111879,
+        "cpuSeconds": 1.96875,
+        "workingSetBytes": 42254336,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 8.009809,
+      "completedUnits": 335,
+      "monitor": {
+        "elapsedSeconds": 8.015311,
+        "cpuSeconds": 1.984375,
+        "workingSetBytes": 42266624,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 9.0107023,
+      "completedUnits": 378,
+      "monitor": {
+        "elapsedSeconds": 9.016511,
+        "cpuSeconds": 2.015625,
+        "workingSetBytes": 42352640,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 10.0151472,
+      "completedUnits": 421,
+      "monitor": {
+        "elapsedSeconds": 10.0197188,
+        "cpuSeconds": 2.015625,
+        "workingSetBytes": 42352640,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 11.015893,
+      "completedUnits": 463,
+      "monitor": {
+        "elapsedSeconds": 11.0216297,
+        "cpuSeconds": 2.015625,
+        "workingSetBytes": 42401792,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 12.0076099,
+      "completedUnits": 502,
+      "monitor": {
+        "elapsedSeconds": 12.0128972,
+        "cpuSeconds": 2.03125,
+        "workingSetBytes": 42409984,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 13.012327,
+      "completedUnits": 545,
+      "monitor": {
+        "elapsedSeconds": 13.0179338,
+        "cpuSeconds": 2.03125,
+        "workingSetBytes": 42409984,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 14.0148646,
+      "completedUnits": 584,
+      "monitor": {
+        "elapsedSeconds": 14.0207747,
+        "cpuSeconds": 2.03125,
+        "workingSetBytes": 42450944,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 15.0140606,
+      "completedUnits": 625,
+      "monitor": {
+        "elapsedSeconds": 15.0195863,
+        "cpuSeconds": 2.046875,
+        "workingSetBytes": 42504192,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 16.0208303,
+      "completedUnits": 669,
+      "monitor": {
+        "elapsedSeconds": 16.0263996,
+        "cpuSeconds": 2.0625,
+        "workingSetBytes": 42553344,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 17.0117266,
+      "completedUnits": 711,
+      "monitor": {
+        "elapsedSeconds": 17.0173857,
+        "cpuSeconds": 2.109375,
+        "workingSetBytes": 42647552,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 18.0133639,
+      "completedUnits": 752,
+      "monitor": {
+        "elapsedSeconds": 18.0191291,
+        "cpuSeconds": 2.125,
+        "workingSetBytes": 42647552,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 19.005919,
+      "completedUnits": 794,
+      "monitor": {
+        "elapsedSeconds": 19.0114313,
+        "cpuSeconds": 2.125,
+        "workingSetBytes": 42647552,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 20.0123388,
+      "completedUnits": 837,
+      "monitor": {
+        "elapsedSeconds": 20.0169872,
+        "cpuSeconds": 2.140625,
+        "workingSetBytes": 42651648,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 21.0179217,
+      "completedUnits": 880,
+      "monitor": {
+        "elapsedSeconds": 21.0227253,
+        "cpuSeconds": 2.140625,
+        "workingSetBytes": 42651648,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 22.0069321,
+      "completedUnits": 922,
+      "monitor": {
+        "elapsedSeconds": 22.0115013,
+        "cpuSeconds": 2.140625,
+        "workingSetBytes": 42651648,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 23.013072,
+      "completedUnits": 965,
+      "monitor": {
+        "elapsedSeconds": 23.0176509,
+        "cpuSeconds": 2.15625,
+        "workingSetBytes": 42663936,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 24.0089447,
+      "completedUnits": 1007,
+      "monitor": {
+        "elapsedSeconds": 24.014513,
+        "cpuSeconds": 2.15625,
+        "workingSetBytes": 42663936,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 25.0153132,
+      "completedUnits": 1051,
+      "monitor": {
+        "elapsedSeconds": 25.021019,
+        "cpuSeconds": 2.171875,
+        "workingSetBytes": 42668032,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 26.0184795,
+      "completedUnits": 1094,
+      "monitor": {
+        "elapsedSeconds": 26.0241574,
+        "cpuSeconds": 2.171875,
+        "workingSetBytes": 42676224,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 27.0127963,
+      "completedUnits": 1136,
+      "monitor": {
+        "elapsedSeconds": 27.0185575,
+        "cpuSeconds": 2.1875,
+        "workingSetBytes": 42680320,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 28.0115827,
+      "completedUnits": 1171,
+      "monitor": {
+        "elapsedSeconds": 28.0168491,
+        "cpuSeconds": 2.234375,
+        "workingSetBytes": 42680320,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 29.0118898,
+      "completedUnits": 1207,
+      "monitor": {
+        "elapsedSeconds": 29.0170303,
+        "cpuSeconds": 2.34375,
+        "workingSetBytes": 42811392,
+        "privateBytes": 34893824
+      },
+      "game": null
+    },
+    {
+      "elapsedSeconds": 30.0115016,
+      "completedUnits": 1246,
+      "monitor": {
+        "elapsedSeconds": 30.0163657,
+        "cpuSeconds": 2.34375,
+        "workingSetBytes": 42811392,
+        "privateBytes": 34893824
+      },
+      "game": null
+    }
+  ],
+  "elapsedSeconds": 30.0115016,
+  "missedSampleTicks": 0
+}
