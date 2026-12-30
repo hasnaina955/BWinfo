@@ -116,7 +116,7 @@ struct WindowsLive {
     power: Vec<PowerInfo>,
 }
 
-priv fn windows_json(live: bool) -> str needs { WinProbe } {
+priv fn windows_sample<T: std.Json>(live: bool) -> Option<T> needs { WinProbe } {
     let cap: u64 = if live { 32768 } else { 131072 }
     while cap <= 4194304 {
         let buf = Vec.filled<u8>(cap, 0u8)
@@ -127,12 +127,13 @@ priv fn windows_json(live: bool) -> str needs { WinProbe } {
         }
         if needed == 0 { break }
         if needed <= cap {
-            return (try std.text.from_utf8(buf.slice(0, needed))).ok() ?? ""
+            // Decode only the initialized payload, without copying it through a Vec and str.
+            return (try std.json.decode_bytes<T>(buf.view_of()[0..needed])).ok()
         }
         // The Windows bridge holds the exact sample until this retry.
         cap = std.num.max(needed, cap * 2)
     }
-    ""
+    .None
 }
 
 // RawSMBIOSData begins with an eight-byte header. Each structure is followed by
@@ -170,26 +171,28 @@ priv fn windows_dimms(mut report: HwReport) needs { WinProbe } {
 
 /// Apply a complete sample atomically. Static inventory is collected on explicit rescans.
 pub fn refresh_windows(mut report: HwReport) needs { WinProbe } {
-    let inventory: Vec<SensorInfo> = []
-    for sensor in report.sensors {
-        if sensor.kind.ends_with("-info") { inventory.push(sensor.clone()) }
+    apply_windows_sample(mut report, windows_sample<WindowsLive>(true))
+}
+
+priv fn apply_windows_sample(mut report: HwReport, move sample: Option<WindowsLive>) {
+    // A failed poll clears stale readings but keeps the static inventory.
+    let sensors: Vec<SensorInfo> = []
+    if move sample is .Some(data) {
+        report.system.uptime_secs = data.uptime_secs
+        report.memory = data.memory
+        report.network = data.network
+        report.power = data.power
+        sensors = data.sensors
     }
-    let .Some(sample) = (try std.json.decode<WindowsLive>(windows_json(true))).ok() else {
-        // A failed poll must not keep publishing stale sensor values.
-        report.sensors = inventory
-        return
+    for item in move std.mem.take(mut report.sensors) {
+        if item.kind.ends_with("-info") { sensors.push(move item) }
     }
-    report.system.uptime_secs = sample.uptime_secs
-    report.memory = sample.memory
-    report.network = sample.network
-    report.sensors = sample.sensors
-    for item in inventory { report.sensors.push(item.clone()) }
-    report.power = sample.power
+    report.sensors = sensors
 }
 
 /// Decode a complete native Windows inventory, including PCI and USB metadata.
 pub fn probe_windows() -> HwReport needs { WinProbe } {
-    match (try std.json.decode<HwReport>(windows_json(false))).ok() {
+    match windows_sample<HwReport>(false) {
         .Some(r) => {
             let report = enrich_pci_names(move r)
             windows_dimms(mut report)

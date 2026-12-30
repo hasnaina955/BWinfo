@@ -54,3 +54,21 @@ test "numeric alert rules are repeatable and scoped by source" {
     assert !parse_args(["--below", "hwmon-fan@=100"]).error.is_empty()
     assert !parse_args(["--publish", "state", "--diff", "baseline"]).error.is_empty()
 }
+
+test "Windows refresh retains static sensors once and discards stale readings on failure" {
+    let report = empty_hw_report()
+    let display = SensorInfo { name: "panel", kind: "display-info", label: "Panel", value: "Display with a long model description" }
+    report.sensors = [
+        display.clone(),
+        SensorInfo { name: "cpu", kind: "cpu-load", label: "CPU", value: "98%" },
+    ]
+    let next = WindowsLive {
+        uptime_secs: 23, memory: report.memory.clone(), network: [], power: [],
+        sensors: [SensorInfo { name: "gpu", kind: "gpu-load", label: "GPU", value: "55%" }],
+    }
+    apply_windows_sample(mut report, .Some(next))
+    assert report.system.uptime_secs == 23
+    assert report.sensors.len() == 2 && report.sensors[0].value == "55%" && report.sensors[1] == display
+    apply_windows_sample(mut report, .None)
+    assert report.sensors.len() == 1 && report.sensors[0] == display
+}
