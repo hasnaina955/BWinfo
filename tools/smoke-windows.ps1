@@ -38,7 +38,9 @@ function Invoke-BWinfoCheck([string[]] $Options, [int] $Expected = 0) {
 
 try {
     $version = (Invoke-BWinfoCheck @('--version')).Trim()
-    if ($version -notmatch '^bwinfo ') { throw 'Unexpected version output.' }
+    $fileVersion = (Get-Item -LiteralPath $Exe).VersionInfo.ProductVersion
+    if ($version -ne "bwinfo $fileVersion") { throw "Unexpected version output: $version" }
+    if ((Invoke-BWinfoCheck @('--help')) -notmatch 'USAGE:') { throw 'Help text missing.' }
     $null = Invoke-BWinfoCheck @('--bad-option') 2
     $json = Invoke-BWinfoCheck @('--json')
     $report = $json | ConvertFrom-Json

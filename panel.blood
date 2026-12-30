@@ -38,20 +38,29 @@ priv fn panel_body(s: UiState, inventory: bool) -> str {
 priv fn run_windows_panel(mut state: UiState, hidden: bool) -> u8 needs { WinProbe, std.sys.Clock } {
     if WinProbe.panel_open(if hidden { 1u64 } else { 0u64 }) == 0 { return 2 }
     defer WinProbe.panel_close()
-    record_readings(mut state)
+    if !state.starting { record_readings(mut state) }
     let inventory = false
-    let visible = true
+    let visible = !hidden
+    let signal = true
     let last = std.sys.Clock.now()
     loop {
-        let summary = ui.engine.shell_bytes(panel_summary(state))
-        let body = ui.engine.shell_bytes(if visible { panel_body(state, inventory) } else { "" })
+        if state.starting && WinProbe.inventory_ready() != 0 {
+            finish_inventory(mut state, probe_windows())
+            last = std.sys.Clock.now()
+        }
+        let summary = ui.engine.shell_bytes(if state.starting { "BWinfo   Reading hardware and sensors…" } else { panel_summary(state) })
+        let body = ui.engine.shell_bytes(if visible && !state.starting { panel_body(state, inventory) } else { "" })
         let flags = if !state.auto_refresh { 8u64 } else { 0u64 }
         for i in 0u64..3u64 {
             if state.above[i] { flags += [1u64, 2u64, 4u64][i] }
         }
         WinProbe.panel_show(summary.view_of(), body.view_of(), flags)
+        if signal && visible && inventory_populated(state) {
+            WinProbe.signal_ready()
+            signal = false
+        }
         let elapsed = (std.num.max(last, std.sys.Clock.now()) - last) / 1000000
-        let wait = if state.auto_refresh { state.interval_ms - std.num.min(elapsed, state.interval_ms) } else { 60000u64 }
+        let wait = if state.starting { 25u64 } else if state.auto_refresh { state.interval_ms - std.num.min(elapsed, state.interval_ms) } else { 60000u64 }
         let event = WinProbe.panel_poll(wait)
         visible = event < 256
         let action = event % 256
@@ -59,6 +68,7 @@ priv fn run_windows_panel(mut state: UiState, hidden: bool) -> u8 needs { WinPro
         if action == 2 { handle_ui(mut state, .ToggleAuto) }
         if action == 4 { handle_ui(mut state, .CycleInterval) }
         if action == 5 { inventory = !inventory }
+        if state.starting { continue }
         if action == 6 { handle_ui(mut state, .ResetSession) }
         let now = std.sys.Clock.now()
         if action == 3 {

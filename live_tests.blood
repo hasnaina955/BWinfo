@@ -194,3 +194,88 @@ test "DIMM probe reads SMBIOS strings and falls back to EDAC on truncated data" 
         assert observed(fallback, "dimm-info") == "8.0 GiB • DDR4"
     }
 }
+
+test "memory watches skip unrelated inventory and live counters" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        write_mock("/vm/proc/meminfo", "MemTotal: 100 kB\nMemAvailable: 40 kB\n")?
+        write_mock("/vm/proc/cpuinfo", "processor : 0\nmodel name : Test CPU\n")?
+        write_mock("/vm/proc/stat", "cpu 10 0 10 80\n")?
+        write_mock("/vm/proc/diskstats", "8 0 sda 1 0 1 0 1 0 1 0 0 1 0\n")?
+        write_mock("/vm/proc/net/dev", "eth0: 100 1 0 0 0 0 0 0 100 2")?
+        write_mock("/vm/sys/class/thermal/thermal_zone0/temp", "90000")?
+        let plan = cli_probe_plan(parse_args(["--mem", "--watch", "100"]))
+        let report = probe_selected("/vm", false, plan)
+        let prev = sample_selected("/vm", 0, plan)
+        assert report.memory.used_kb == 60 && report.cpu.model.is_empty()
+        assert report.sensors.is_empty()
+        write_mock("/vm/proc/meminfo", "MemTotal: 100 kB\nMemAvailable: 20 kB\n")?
+        refresh_selected(mut report, "/vm", mut prev, 100000000, plan)
+        assert report.memory.used_kb == 80 && report.sensors.is_empty()
+        assert prev.processors.is_empty() && prev.disks.is_empty() && prev.network.is_empty()
+
+        let alerts = parse_args(["--cpu", "--alert-memory", "75", "--alert-temp", "85"])
+        let filtered = probe_selected("/vm", false, cli_probe_plan(alerts))
+        assert monitor_alerts(filtered, alerts).len() == 2
+        assert !alerts.opts.show_mem && !alerts.opts.show_sensors
+        let snapshots: Vec<Vec<str>> = [["--mem", "--ndjson"], ["--mem", "--publish", "out"], ["--mem", "--json"], ["--mem", "--xml"]]
+        for args in snapshots {
+            assert probe_selected("/vm", false, cli_probe_plan(parse_args(args))) == probe_all("/vm", false)
+        }
+    }
+}
+
+test "filtered watches preserve CSV metrics, rate alerts and sensor ordering" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        write_mock("/vm/sys/class/block/sda/size", "512")?
+        write_mock("/vm/sys/class/block/ram0/size", "512")?
+        write_mock("/vm/sys/class/block/loop0/size", "512")?
+        write_mock("/vm/sys/class/net/eth0/operstate", "up")?
+        write_mock("/vm/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq", "3280000")?
+        write_mock("/vm/sys/class/power_supply/BAT0/type", "Battery")?
+        write_mock("/vm/sys/class/power_supply/BAT0/power_now", "5500000")?
+        write_mock("/vm/proc/stat", "cpu 10 0 10 80\n")?
+        write_mock("/vm/proc/diskstats", "8 0 sda 1 0 0 0 1 0 0 0 0 0 0\n1 0 ram0 0 0 0 0 0 0 0 0 0 0\n")?
+        write_mock("/vm/proc/net/dev", "eth0: 0 1 0 0 0 0 0 0 0 2")?
+        let baseline = live_sample("/vm", 0)
+        write_mock("/vm/proc/stat", "cpu 30 0 10 160\n")?
+        write_mock("/vm/proc/diskstats", "8 0 sda 2 0 4096 0 4 0 8192 0 0 1000 0\n1 0 ram0 0 0 0 0 0 0 0 0 0 0\n")?
+        write_mock("/vm/proc/net/dev", "eth0: 2097152 1 0 0 0 0 0 0 1048576 2")?
+        let full = probe_all("/vm", false)
+        let prev = baseline.clone()
+        refresh_monitored(mut full, "/vm", mut prev, 1000000000)
+        let watches: Vec<Vec<str>> = [
+            ["--count", "2", "--csv", "--cpu", "--power"],
+            ["--count", "2", "--csv", "--net", "--disk"],
+            ["--count", "2", "--sensors"],
+            ["--count", "2", "--mem", "--above", "disk-read=1"],
+        ]
+        for args in watches {
+            let cfg = parse_args(args)
+            let plan = cli_probe_plan(cfg)
+            let report = probe_selected("/vm", false, plan)
+            let last = baseline.clone()
+            refresh_selected(mut report, "/vm", mut last, 1000000000, plan)
+            let alerts = monitor_alerts(report, cfg)
+            assert alerts.len() == cfg.rules.len()
+            assert monitor_output(report, cfg, 2, "now", alerts) == monitor_output(full, cfg, 2, "now", alerts)
+        }
+    }
+}
+
+test "native PCI events supply IDs, with a fallback for malformed events and snapshots" {
+    provide { std.sys.MemFs } {
+        let dir = "/sys/bus/pci/devices/0000:00:01.0"
+        write_mock("$dir/uevent", "PCI_CLASS=20000\nPCI_ID=1AF4:1041\nDRIVER=virtio-pci\n")?
+        let nic = probe_pci("")[0].clone()
+        assert nic.vendor_id == "1af4" && nic.device_id == "1041"
+        assert nic.class_code == "020000" && nic.driver == "virtio-pci"
+        write_mock("$dir/vendor", "0x8086")?
+        write_mock("$dir/device", "0x1234")?
+        write_mock("$dir/class", "0x030000")?
+        write_mock("$dir/uevent", "PCI_CLASS=20000\nPCI_ID=1AF4:zzzz\n")?
+        let gpu = probe_pci("")[0].clone()
+        assert gpu.vendor_id == "8086" && gpu.device_id == "1234" && gpu.class_code == "030000"
+        write_mock("/vm$dir/uevent", "PCI_CLASS=20000\nPCI_ID=1AF4:1041\n")?
+        assert probe_pci("/vm").is_empty()
+    }
+}

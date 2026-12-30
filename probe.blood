@@ -103,11 +103,15 @@ priv fn classify_disk(name: str, rotational: bool) -> str {
 
 /// Probe block storage devices from `/sys/class/block` and `/proc/mounts`.
 pub fn probe_disks(root: str, include_loop: bool) -> Vec<DiskInfo> needs { std.sys.Fs } {
+    disk_rows(root, include_loop, true)
+}
+
+priv fn disk_rows(root: str, include_loop: bool, details: bool) -> Vec<DiskInfo> needs { std.sys.Fs } {
     let out: Vec<DiskInfo> = []
     let block_dir = join_root(root, "/sys/class/block")
     let names = list_sorted_names(block_dir)
     if names.is_empty() { return out }
-    let mounts_text = read_trimmed(join_root(root, "/proc/mounts"))
+    let mounts_text = if details { read_trimmed(join_root(root, "/proc/mounts")) } else { "" }
     // Share a parsed table across drives. The single-device path can filter
     // unrelated rows before decoding their mount paths.
     let mount_table: Vec<DeviceMount> = if names.len() > 1 { device_mounts(mounts_text, "") } else { [] }
@@ -116,6 +120,17 @@ pub fn probe_disks(root: str, include_loop: bool) -> Vec<DiskInfo> needs { std.s
             continue
         }
         let dev_dir = "${block_dir}/${name}"
+        // Interval readings need the same ordered devices and idle RAM filter,
+        // but no capacity, mount table, vendor or rotational metadata.
+        if !details {
+            let ram = name.starts_with("ram") || name.starts_with("zram")
+            let kind = if ram && read_trimmed("$dev_dir/partition").is_empty() { "RAM" } else { "" }
+            out.push(DiskInfo {
+                name: name.clone(), kind, size_bytes: 0, rotational: false, removable: false,
+                vendor: "", model: "", mounts: [],
+            })
+            continue
+        }
         let sectors = parse_leading_u64(read_trimmed("${dev_dir}/size"))
         let size_bytes = if sectors > std.u64.MAX / 512 { 0u64 } else { sectors * 512 }
         let rot_str = read_trimmed("${dev_dir}/queue/rotational")
@@ -144,45 +159,55 @@ pub fn probe_disks(root: str, include_loop: bool) -> Vec<DiskInfo> needs { std.s
 
 /// Probe network interfaces from `/sys/class/net` and `/proc/net/dev`.
 pub fn probe_network(root: str) -> Vec<NetInfo> needs { std.sys.Fs } {
-    network_with_counters(root, parse_net_dev(read_trimmed(join_root(root, "/proc/net/dev"))))
+    network_rows(root, true)
 }
 
-priv fn network_with_counters(root: str, counters: Map<str, NetCounters>) -> Vec<NetInfo> needs { std.sys.Fs } {
+priv fn network_rows(root: str, details: bool) -> Vec<NetInfo> needs { std.sys.Fs } {
+    network_with_counters(root, parse_net_dev(read_trimmed(join_root(root, "/proc/net/dev"))), details)
+}
+
+priv fn network_with_counters(root: str, counters: Map<str, NetCounters>, details: bool) -> Vec<NetInfo> needs { std.sys.Fs } {
     let out: Vec<NetInfo> = []
     let net_dir = join_root(root, "/sys/class/net")
     let names = list_sorted_names(net_dir)
     for name in names {
-        let iface_dir = "${net_dir}/${name}"
-        let mac = read_trimmed("${iface_dir}/address")
-        let mtu = parse_leading_u64(read_trimmed("${iface_dir}/mtu"))
-        let state = read_trimmed("${iface_dir}/operstate")
-        let speed_raw = read_trimmed("${iface_dir}/speed")
-        let speed_mbps = if speed_raw.is_empty() || speed_raw == "-1" {
-            ""
-        } else {
-            "${speed_raw} Mb/s"
-        }
-        let uevent = read_trimmed("${iface_dir}/device/uevent")
-        let driver = parse_eq_value(uevent, "DRIVER")
         let stats_opt = counters.get_view(name)
         let (rx_bytes, tx_bytes, rx_packets, tx_packets) = match stats_opt {
             .Some(s) => (s.rx_bytes, s.tx_bytes, s.rx_packets, s.tx_packets),
             .None => (0u64, 0u64, 0u64, 0u64),
         }
-        out.push(NetInfo {
-            name: name.clone(),
-            mac,
-            mtu,
-            state,
-            speed_mbps,
-            driver,
-            rx_bytes,
-            tx_bytes,
-            rx_packets,
-            tx_packets,
-        })
+        let row = NetInfo {
+            name: name.clone(), mac: "", mtu: 0, state: "", speed_mbps: "", driver: "",
+            rx_bytes, tx_bytes, rx_packets, tx_packets,
+        }
+        if details {
+            let iface_dir = "${net_dir}/${name}"
+            row.mac = read_trimmed("${iface_dir}/address")
+            row.mtu = parse_leading_u64(read_trimmed("${iface_dir}/mtu"))
+            row.state = read_trimmed("${iface_dir}/operstate")
+            let speed = read_trimmed("${iface_dir}/speed")
+            if !speed.is_empty() && speed != "-1" { row.speed_mbps = "$speed Mb/s" }
+            row.driver = parse_eq_value(read_trimmed("${iface_dir}/device/uevent"), "DRIVER")
+        }
+        out.push(move row)
     }
     out
+}
+
+// Linux already supplies these fields in the event we read for the driver.
+// Fall back to the individual files for incomplete events and offline snapshots.
+priv fn pci_identity(dir: str, event: str) -> (str, str, str) needs { std.sys.Fs } {
+    if (try parse_eq_value(event, "PCI_ID").split_once(":")).ok() is .Some(ids) {
+        let class_code = parse_eq_value(event, "PCI_CLASS")
+        if ids.before.len() == 4 && ids.after.len() == 4 &&
+            (class_code.len() == 5 || class_code.len() == 6) &&
+            std.text.skip_bytes(ids.before, 0, std.text.is_ascii_hexdigit) == 4 &&
+            std.text.skip_bytes(ids.after, 0, std.text.is_ascii_hexdigit) == 4 &&
+            std.text.skip_bytes(class_code, 0, std.text.is_ascii_hexdigit) == class_code.len() {
+            return (ids.before, ids.after, class_code)
+        }
+    }
+    (read_trimmed("$dir/vendor"), read_trimmed("$dir/device"), read_trimmed("$dir/class"))
 }
 
 /// Probe PCI devices from `/sys/bus/pci/devices`.
@@ -192,9 +217,8 @@ pub fn probe_pci(root: str) -> Vec<PciDevice> needs { std.sys.Fs } {
     let slots = list_sorted_names(pci_dir)
     for slot in slots {
         let dev_dir = "${pci_dir}/${slot}"
-        let vendor_raw = read_trimmed("${dev_dir}/vendor")
-        let device_raw = read_trimmed("${dev_dir}/device")
-        let class_raw = read_trimmed("${dev_dir}/class")
+        let uevent = read_trimmed("${dev_dir}/uevent")
+        let (vendor_raw, device_raw, class_raw) = pci_identity(dev_dir, if root.is_empty() || root == "/" { uevent } else { "" })
         if vendor_raw.is_empty() && device_raw.is_empty() {
             continue
         }
@@ -202,7 +226,6 @@ pub fn probe_pci(root: str) -> Vec<PciDevice> needs { std.sys.Fs } {
         let device_id = normalize_hex(device_raw)
         let class_norm = normalize_hex(class_raw)
         let class_code = if class_norm.len() == 5 { "0${class_norm}" } else { class_norm }
-        let uevent = read_trimmed("${dev_dir}/uevent")
         let driver = parse_eq_value(uevent, "DRIVER")
         let subsys_id = normalize_hex(parse_eq_value(uevent, "PCI_SUBSYS_ID"))
         out.push(PciDevice {
@@ -342,5 +365,40 @@ pub fn probe_sections(root: str, include_loop: bool, opts: RenderOptions) -> HwR
     if opts.show_usb { report.usb = probe_usb(root) }
     if opts.show_sensors { report.sensors = probe_sensors(root) }
     if opts.show_power { report.power = probe_power(root) }
+    report
+}
+
+// Rate sensors and CSV can need counters without the corresponding inventory.
+// Keep the collection settings separate from the user's output filters.
+@derive(Copy)
+priv struct ProbePlan {
+    sections: RenderOptions,
+    cpu_metrics: bool,
+    disk_rates: bool,
+    net_metrics: bool,
+    battery_metrics: bool,
+}
+
+priv fn full_plan() -> ProbePlan {
+    ProbePlan {
+        sections: all_sections(),
+        cpu_metrics: true, disk_rates: true, net_metrics: true, battery_metrics: true,
+    }
+}
+
+priv fn append_selected_metrics(mut sensors: Vec<SensorInfo>, root: str, plan: ProbePlan) needs { std.sys.Fs } {
+    if plan.cpu_metrics { append_cpu_clocks(mut sensors, root) }
+    if plan.battery_metrics { append_battery(mut sensors, root) }
+}
+
+priv fn probe_selected(root: str, include_loop: bool, plan: ProbePlan) -> HwReport needs { std.sys.Fs, std.sys.Env } {
+    let report = probe_sections(root, include_loop, plan.sections)
+    if plan.disk_rates && !plan.sections.show_disk {
+        report.disks = disk_rows(root, include_loop, false)
+    }
+    if plan.net_metrics && !plan.sections.show_net {
+        report.network = network_rows(root, false)
+    }
+    if !plan.sections.show_sensors { append_selected_metrics(mut report.sensors, root, plan) }
     report
 }

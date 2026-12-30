@@ -158,15 +158,11 @@ priv fn parse_args(args: Vec<str>) -> CliConfig {
     }
     if !cfg.error.is_empty() { return cfg }
     if all || !sections {
-        cfg.opts.show_sys = true
-        cfg.opts.show_cpu = true
-        cfg.opts.show_mem = true
-        cfg.opts.show_disk = true
-        cfg.opts.show_net = true
-        cfg.opts.show_pci = true
-        cfg.opts.show_usb = true
-        cfg.opts.show_sensors = true
-        cfg.opts.show_power = true
+        let opts = all_sections()
+        opts.short = cfg.opts.short
+        opts.color = cfg.opts.color
+        opts.json = cfg.opts.json
+        cfg.opts = opts
     }
     if watch && !have_count { cfg.count = 0 }
     if cfg.panel && (cfg.overlay || !cfg.replay.is_empty() || !cfg.root.is_empty() || !cfg.screenshot.is_empty()) {
@@ -186,7 +182,7 @@ priv fn parse_args(args: Vec<str>) -> CliConfig {
 }
 
 priv fn help_text() -> str {
-    r#"bwinfo 0.1.0 - Hardware information utility written in Blood
+    r#"bwinfo 0.1.1 - Hardware information utility written in Blood
 
 USAGE:
   bwinfo [OPTIONS]
@@ -262,23 +258,46 @@ priv fn write_cli_error(msg: str) -> u8 needs { std.sys.Stdio } {
     2
 }
 
+priv fn cli_probe_plan(cfg: CliConfig) -> ProbePlan {
+    if !cfg.publish_path.is_empty() || cfg.mode == .Ndjson || cfg.mode == .Xml || cfg.mode == .Json {
+        return full_plan()
+    }
+    // Alerts can depend on readings outside the requested output sections.
+    let opts = cfg.opts
+    opts.show_mem = opts.show_mem || cfg.memory_limit > 0
+    opts.show_sensors = opts.show_sensors || cfg.temp_limit > 0 || !cfg.rules.is_empty()
+    let csv = cfg.mode == .Csv
+    let repeated = cfg.count != 1
+    if csv {
+        // CSV uses counters and sensor rows, never device descriptions.
+        opts.show_sys = false
+        opts.show_disk = false
+        opts.show_net = false
+        opts.show_pci = false
+        opts.show_usb = false
+    }
+    ProbePlan {
+        sections: opts,
+        cpu_metrics: opts.show_sensors || (csv && cfg.opts.show_cpu),
+        disk_rates: repeated && (opts.show_sensors || (csv && cfg.opts.show_disk)),
+        net_metrics: (repeated && opts.show_sensors) || (csv && cfg.opts.show_net),
+        battery_metrics: opts.show_sensors || (csv && cfg.opts.show_power),
+    }
+}
+
 priv fn run_cli_native(move cfg: CliConfig, windows: bool) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinProbe } {
     if !cfg.error.is_empty() { return write_cli_error(cfg.error) }
     if cfg.help { return write_stdout_status(help_text()) }
-    if cfg.version { return write_stdout_status("bwinfo 0.1.0\n") }
+    if cfg.version { return write_stdout_status("bwinfo 0.1.1\n") }
     if !cfg.color_explicit {
         let use_color = (std.sys.Env.var("NO_COLOR") ?? "").is_empty()
         cfg.opts.color = use_color && (!windows || WinProbe.enable_vt() != 0)
     }
     let native_windows = windows && cfg.root.is_empty()
-    let report = if native_windows {
-        probe_windows()
-    } else if cfg.count == 1 && cfg.mode == .Text && cfg.publish_path.is_empty() && cfg.rules.is_empty() && cfg.memory_limit == 0 && cfg.temp_limit == 0 {
-        probe_sections(cfg.root, cfg.include_loop, cfg.opts)
-    } else {
-        probe_all(cfg.root, cfg.include_loop)
-    }
-    run_monitor(cfg, move report, native_windows)
+    let plan = cli_probe_plan(cfg)
+    let report = if native_windows { probe_windows() }
+        else { probe_selected(cfg.root, cfg.include_loop, plan) }
+    run_monitor(cfg, move report, native_windows, plan)
 }
 
 pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
@@ -288,7 +307,6 @@ pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, s
         let windows = std.os.target() is .Windows
         let default_ui = args.is_empty() && windows
         let code = if cfg.error.is_empty() && !cfg.help && !cfg.version && (cfg.want_ui || default_ui) {
-            if windows { WinProbe.detach_console_if_standalone() }
             run_ui(UiOptions {
                 root: cfg.root,
                 include_loop: cfg.include_loop,
@@ -301,6 +319,7 @@ pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, s
                 tray: cfg.tray,
             })
         } else {
+            if windows { WinProbe.attach_parent_console() }
             run_cli_native(move cfg, windows)
         }
         if code != 0 { std.sys.Process.exit(code) }

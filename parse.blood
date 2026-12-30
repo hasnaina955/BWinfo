@@ -2,7 +2,7 @@ namespace bwinfo
 
 /// Extract a trimmed value for `key: value` lines (used for /proc/cpuinfo and /proc/meminfo).
 pub fn parse_colon_value(text: str, key: str) -> str {
-    for line in text.lines() {
+    for line in text.lines_views() {
         let pair = (try line.split_once(":")).ok()
         match pair {
             .Some(p) => {
@@ -18,7 +18,7 @@ pub fn parse_colon_value(text: str, key: str) -> str {
 
 /// Extract a trimmed value for `KEY=value` lines (used for uevent and /etc/os-release).
 pub fn parse_eq_value(text: str, key: str) -> str {
-    for line in text.lines() {
+    for line in text.lines_views() {
         let pair = (try line.split_once("=")).ok()
         match pair {
             .Some(p) => {
@@ -55,7 +55,7 @@ pub fn str_slice(s: str, from: u64, to: u64) -> str {
 
 /// Parse the leading unsigned integer from a string (e.g. "46080 KB" -> 46080).
 pub fn parse_leading_u64(s: str) -> u64 {
-    let t = s.trim()
+    let t = s.trim_view()
     let end = std.text.skip_bytes(t, 0) { b => b >= 48 && b <= 57 }
     if end == 0 {
         return 0
@@ -88,8 +88,8 @@ pub fn parse_cpuinfo(text: str) -> CpuInfo {
     let sockets_seen: Map<str, bool> = Map.new()
     let cores_seen: Map<str, bool> = Map.new()
 
-    for line in text.lines() {
-        let trimmed = line.trim()
+    for line in text.lines_views() {
+        let trimmed = line.trim_view()
         if trimmed.is_empty() {
             if !cur_phys.is_empty() {
                 sockets_seen.insert(cur_phys.clone(), true)
@@ -127,7 +127,7 @@ pub fn parse_cpuinfo(text: str) -> CpuInfo {
                     "core id" => { cur_core = v }
                     "flags" => {
                         if flags_count == 0 {
-                            for f in v.split_whitespace() {
+                            for f in v.words_views() {
                                 flags_count += 1
                                 match f {
                                     "sse4_2" => { has_sse4_2 = true }
@@ -144,7 +144,7 @@ pub fn parse_cpuinfo(text: str) -> CpuInfo {
                     }
                     "Features" => {
                         if flags_count == 0 {
-                            for f in v.split_whitespace() {
+                            for f in v.words_views() {
                                 flags_count += 1
                                 if f == "aes" { has_aes = true }
                             }
@@ -203,21 +203,22 @@ pub fn parse_meminfo(text: str) -> MemInfo {
     let swap_free_kb: u64 = 0
     let huge_pages_total: u64 = 0
     let huge_page_size_kb: u64 = 0
-    for line in text.lines() {
-        let .Some(field) = (try line.split_once(":")).ok() else { continue }
-        match field.before.trim() {
-            "MemTotal" => { total_kb = parse_leading_u64(field.after) }
-            "MemFree" => { free_kb = parse_leading_u64(field.after) }
+    for line in text.lines_views() {
+        let .Some(colon) = (try line.find(":")).ok() else { continue }
+        let value = line[colon + 1..line.len()]
+        match line[0..colon].trim_view() {
+            "MemTotal" => { total_kb = parse_leading_u64(value) }
+            "MemFree" => { free_kb = parse_leading_u64(value) }
             "MemAvailable" => {
-                available_kb = parse_leading_u64(field.after)
+                available_kb = parse_leading_u64(value)
                 has_available = true
             }
-            "Buffers" => { buffers_kb = parse_leading_u64(field.after) }
-            "Cached" => { cached_kb = parse_leading_u64(field.after) }
-            "SwapTotal" => { swap_total_kb = parse_leading_u64(field.after) }
-            "SwapFree" => { swap_free_kb = parse_leading_u64(field.after) }
-            "HugePages_Total" => { huge_pages_total = parse_leading_u64(field.after) }
-            "Hugepagesize" => { huge_page_size_kb = parse_leading_u64(field.after) }
+            "Buffers" => { buffers_kb = parse_leading_u64(value) }
+            "Cached" => { cached_kb = parse_leading_u64(value) }
+            "SwapTotal" => { swap_total_kb = parse_leading_u64(value) }
+            "SwapFree" => { swap_free_kb = parse_leading_u64(value) }
+            "HugePages_Total" => { huge_pages_total = parse_leading_u64(value) }
+            "Hugepagesize" => { huge_page_size_kb = parse_leading_u64(value) }
             _ => {}
         }
     }
@@ -287,12 +288,12 @@ struct DeviceMount {
 priv fn device_mounts(text: str, filter: str) -> Vec<DeviceMount> {
     let mounts: Vec<DeviceMount> = []
     let prefix = "/dev/$filter"
-    for line in text.lines() {
+    for line in text.lines_views() {
         if !line.starts_with(prefix) { continue }
-        let parts = line.split_whitespace()
+        let parts = line.words_views()
         if parts.len() < 2 { continue }
-        let target = parts[1].replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\")
-        mounts.push(DeviceMount { source: parts[0].clone(), target })
+        let target = parts[1].to_owned().replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\")
+        mounts.push(DeviceMount { source: parts[0].to_owned(), target })
     }
     mounts
 }
@@ -359,7 +360,7 @@ pub struct NetCounters {
 /// Parse `/proc/net/dev` into a map of interface name -> byte/packet counters.
 pub fn parse_net_dev(text: str) -> Map<str, NetCounters> {
     let m: Map<str, NetCounters> = Map.new()
-    for line in text.lines() {
+    for line in text.lines_views() {
         let pair = (try line.split_once(":")).ok()
         match pair {
             .None => {}
@@ -368,7 +369,7 @@ pub fn parse_net_dev(text: str) -> Map<str, NetCounters> {
                 if name.is_empty() || name == "Inter-|   Receive" || name == "face" {
                     continue
                 }
-                let cols = p.after.split_whitespace()
+                let cols = p.after.words_views()
                 // A missing or torn sample must not become a zero baseline for the next interval.
                 if cols.len() < 10 { continue }
                 let .Some(rx_bytes) = (try std.num.parse_u64(cols[0])).ok() else { continue }
