@@ -17,18 +17,25 @@ priv fn panel_summary(s: UiState) -> str {
     text
 }
 
+priv fn panel_cell(text: str) -> str {
+    text.replace("\t", " ").replace("\r", " ").replace("\n", " ")
+}
+
 priv fn panel_body(s: UiState, inventory: bool) -> str {
     if inventory {
         let cfg = parse_args(["--no-color"])
         return render_report(s.report, cfg.opts).replace("\n", "\r\n")
     }
-    let out = std.text.Builder.from_str("${s.report.cpu.model}    /    ${interval_label(s.interval_ms)}\r\n\r\n")
+    // One tab-separated representation for the native table and clipboard.
+    let out = std.text.Builder.from_str("Sensor\tCurrent\tMinimum\tPeak\tAverage\r\n")
     for sn in s.report.sensors {
         if sn.kind.ends_with("-info") { continue }
         let label = if sn.label.is_empty() { sn.name.clone() } else { sn.label.clone() }
-        out.push_str("$label    ${sn.value}")
+        out.push_str("${panel_cell(label)}\t${panel_cell(sn.value)}")
         if s.sensor_stats.get_view(sensor_id(sn)) is .Some(stat) {
-            out.push_str("    •    min ${fmt_one_dec(stat.min_v)}    max ${fmt_one_dec(stat.max_v)}    avg ${fmt_one_dec(stat.mean)}")
+            out.push_str("\t${stat_value(sn.kind, stat.min_v)}\t${stat_value(sn.kind, stat.max_v)}\t${stat_value(sn.kind, stat.mean)}")
+        } else {
+            out.push_str("\t—\t—\t—")
         }
         out.push_str("\r\n")
     }
@@ -45,6 +52,14 @@ priv fn run_windows_panel(mut state: UiState, hidden: bool) -> u8 needs { WinPro
     let first_data = true
     let last = std.sys.Clock.now()
     loop {
+        let status = WinProbe.helper(state.provider_action)
+        state.provider_action = 0
+        if status != state.provider_state {
+            state.provider_state = status
+            let button = ui.engine.shell_bytes(provider_button(status))
+            let message = ui.engine.shell_bytes(provider_message(status))
+            WinProbe.panel_helper(button.view_of(), message.view_of())
+        }
         if state.starting && WinProbe.inventory_ready() != 0 {
             finish_inventory(mut state, probe_windows())
             last = std.sys.Clock.now()
@@ -55,6 +70,7 @@ priv fn run_windows_panel(mut state: UiState, hidden: bool) -> u8 needs { WinPro
             else if has_core_inventory(state) { "${state.report.cpu.model}\r\n${early_summary(state.report)}\r\n\r\nScanning devices and sensors…" }
             else { "" })
         let flags = if !state.auto_refresh { 8u64 } else { 0u64 }
+        if !state.starting && !inventory { flags += 16u64 }
         for i in 0u64..3u64 {
             if state.above[i] { flags += [1u64, 2u64, 4u64][i] }
         }
@@ -69,6 +85,7 @@ priv fn run_windows_panel(mut state: UiState, hidden: bool) -> u8 needs { WinPro
         }
         let elapsed = (std.num.max(last, std.sys.Clock.now()) - last) / 1000000
         let wait = if state.starting { 25u64 } else if state.auto_refresh { state.interval_ms - std.num.min(elapsed, state.interval_ms) } else { 60000u64 }
+        if visible && status != 0 { wait = std.num.min(wait, if provider_action(status) == 2 || status == 4 { 500u64 } else { 3000u64 }) }
         let event = WinProbe.panel_poll(wait)
         visible = event < 256
         let action = event % 256
@@ -76,6 +93,7 @@ priv fn run_windows_panel(mut state: UiState, hidden: bool) -> u8 needs { WinPro
         if action == 2 { handle_ui(mut state, .ToggleAuto) }
         if action == 4 { handle_ui(mut state, .CycleInterval) }
         if action == 5 { inventory = !inventory }
+        if action == 10 { state.provider_action = provider_action(state.provider_state) }
         if state.starting { continue }
         if action == 6 { handle_ui(mut state, .ResetSession) }
         let now = std.sys.Clock.now()
@@ -103,6 +121,19 @@ test "tray panel shares dashboard telemetry and rejects incompatible inputs" {
     s.report.sensors[0].value = "90.5 °C"
     record_readings(mut s)
     assert panel_summary(s).contains("Alerts 1")
-    assert panel_body(s, false).contains("max 96.5")
-    assert panel_body(s, false).contains("avg 93.5")
+    assert panel_body(s, false) == "Sensor\tCurrent\tMinimum\tPeak\tAverage\r\nPackage\t90.5 °C\t90.5\t96.5\t93.5\r\n"
+    assert panel_cell("CPU\tDie\r\nA") == "CPU Die  A"
+}
+
+test "advanced sensors require an explicit start and never stop an external publisher" {
+    let s = dashboard_state(empty_hw_report(), 1, false)
+    handle_ui(mut s, .AdvancedSensors)
+    assert s.provider_action == 0 && provider_button(0).is_empty()
+    s.provider_state = 1
+    handle_ui(mut s, .AdvancedSensors)
+    assert s.provider_action == 1
+    assert provider_action(2) == 2 && provider_action(3) == 2 && provider_action(4) == 0
+    assert provider_action(7) == 3 && provider_action(8) == 0
+    assert provider_message(5).contains("canceled") && provider_message(9).contains("no supported")
+    assert provider_action(10) == 2 && provider_action(11) == 0
 }

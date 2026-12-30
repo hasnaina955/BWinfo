@@ -936,6 +936,8 @@ static void emit_topology(StrBuf *sb, int *first, const CpuTopology *topology) {
 }
 
 #include "win_sensors.h"
+#define STRSAFE_NO_DEPRECATE
+#include "win_bundle.h"
 
 // Shared with windows_mask in win_probe.blood. The four high bits request
 // rate/health channels for filtered CSV without collecting unrelated devices.
@@ -1954,6 +1956,7 @@ static uint64_t read_sample(uint8_t *buf, size_t len, int live, unsigned mask) {
 }
 
 void bwinfo_win_stop_sensors(void) {
+    provider_shutdown();
     stop_independent_sensors();
     if (finish_counter_start(INFINITE) && pdh_query) {
         PdhCloseQuery(pdh_query);

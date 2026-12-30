@@ -26,6 +26,12 @@ uint64_t bwinfo_win_enable_vt(void) {
 }
 
 void bwinfo_win_signal_first(void) {}
+uint64_t bwinfo_win_helper(uint64_t action) { (void)action; return 0; }
+uint64_t bwinfo_win_provider_host(uint64_t pid) { (void)pid; return 1; }
+uint64_t bwinfo_win_sensor_notices(void) { return 0; }
+void bwinfo_win_panel_helper(const uint8_t *button, size_t n, const uint8_t *status, size_t len) {
+    (void)button; (void)n; (void)status; (void)len;
+}
 void bwinfo_win_stop_sensors(void) {}
 void bwinfo_win_signal_ready(void) {}
 void bwinfo_win_attach_parent_console(void) {}

@@ -1,6 +1,10 @@
 namespace bwinfo
 
 pub extern service WinProbe {
+    fn helper(action: u64) -> u64 = "bwinfo_win_helper"
+    fn provider_host(pid: u64) -> u64 = "bwinfo_win_provider_host"
+    fn sensor_notices() -> u64 = "bwinfo_win_sensor_notices"
+    fn panel_helper(button: [u8], status: [u8]) = "bwinfo_win_panel_helper"
     fn panel_open(hidden: u64) -> u64 = "bwinfo_win_panel_open"
     fn panel_show(summary: [u8], body: [u8], flags: u64) = "bwinfo_win_panel_show"
     fn panel_poll(timeout: u64) -> u64 = "bwinfo_win_panel_poll"

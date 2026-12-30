@@ -198,6 +198,7 @@ OUTPUT:
       --ui, --gui        Open native dashboard (default on Windows)
       --overlay          Compact always-on-top monitor
       --panel            Windows sensor panel and notification icon, no GPU required
+      --sensor-notices   Show bundled sensor licenses and sources (Windows)
       --tray             Start the Windows sensor panel in the notification area
       --replay PATH      Play a saved --ndjson session in the dashboard
       --cli              Force CLI mode
@@ -308,8 +309,19 @@ priv fn run_cli_native(move cfg: CliConfig, windows: bool) -> u8 needs { std.sys
 pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     provide { bwinfo.WinProbe, ui.WindowHost } {
         let args = std.os.args()
-        let cfg = parse_args(args)
         let windows = std.os.target() is .Windows
+        if windows && args.len() == 2 && args[0] == "--bwinfo-provider" {
+            let pid = (try std.num.parse_u64(args[1])).ok() ?? 0
+            let result = WinProbe.provider_host(pid)
+            if result != 0 { std.sys.Process.exit(1u8) }
+            return
+        }
+        if windows && args.len() == 1 && args[0] == "--sensor-notices" {
+            WinProbe.attach_parent_console()
+            if WinProbe.sensor_notices() == 0 { std.sys.Process.exit(1u8) }
+            return
+        }
+        let cfg = parse_args(args)
         let default_ui = args.is_empty() && windows
         let code = if cfg.error.is_empty() && !cfg.help && !cfg.version && (cfg.want_ui || default_ui) {
             run_ui(UiOptions {

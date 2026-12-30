@@ -424,10 +424,20 @@ priv fn render_full(report: HwReport, opts: RenderOptions) -> str {
     if opts.show_sensors && !report.sensors.is_empty() {
         b.push_str(c_hdr(opts, "== Sensors & Thermal (${report.sensors.len()}) =="))
         b.push_str("\n")
+        let name_w = 6u64
+        let value_w = 7u64
+        let type_w = 4u64
         for s in report.sensors {
-            b.push_str("  ")
-            b.push_str(c_key(opts, s.name))
-            b.push_str("  [${s.kind}]  ${or_unknown(s.label)}: ${or_unknown(s.value)}\n")
+            name_w = std.num.max(name_w, std.num.min(40u64, sensor_width(or_unknown(s.label))))
+            value_w = std.num.max(value_w, std.num.min(20u64, sensor_width(or_unknown(s.value))))
+            type_w = std.num.max(type_w, std.num.min(20u64, sensor_width(s.kind)))
+        }
+        b.push_str("  ${sensor_column("Sensor", name_w)}  ${sensor_column("Current", value_w)}  ${sensor_column("Type", type_w)}  Source\n")
+        for s in report.sensors {
+            let label = sensor_column(or_unknown(s.label), name_w)
+            let reading = sensor_column(or_unknown(s.value), value_w)
+            let kind = sensor_column(s.kind, type_w)
+            b.push_str("  ${c_key(opts, label)}  $reading  $kind  ${s.name}\n")
         }
         b.push_str("\n")
     }
@@ -449,6 +459,25 @@ priv fn render_full(report: HwReport, opts: RenderOptions) -> str {
 
     let _ = div
     b.finish()
+}
+
+priv fn sensor_width(text: str) -> u64 {
+    let width = 0u64
+    for _ in text.chars() { width += 1u64 }
+    width
+}
+
+priv fn sensor_column(text: str, width: u64) -> str {
+    let size = sensor_width(text)
+    if size >= width { return text.clone() }
+    let out = std.text.Builder.from_str(text)
+    for _ in size..width { out.push_str(" ") }
+    out.finish()
+}
+
+test "sensor columns count the degree sign once and keep long readings" {
+    assert sensor_column("64 °C", 7) == "64 °C  "
+    assert sensor_column("123.4 MHz", 4) == "123.4 MHz"
 }
 
 pub fn join_str(items: Vec<str>, sep: str) -> str {

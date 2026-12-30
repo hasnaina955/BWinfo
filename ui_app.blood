@@ -19,6 +19,7 @@ pub enum UiTab {
 pub enum UiMsg {
     SelectTab { index: u64 }
     SelectSensorFilter { filter: u64 }
+    AdvancedSensors
     Refresh
     CycleInterval
     StepRecording
@@ -55,6 +56,8 @@ pub struct UiState {
     report: HwReport,
     tab: u64 = 0u64,
     sensor_filter: u64 = 0u64,
+    provider_state: u64 = 0,
+    provider_action: u64 = 0,
     light: bool = false,
     auto_refresh: bool = true,
     overlay: bool = false,
@@ -987,6 +990,42 @@ priv fn sensor_rows(s: UiState) -> Vec<u64> {
     indices
 }
 
+// Keep both native views on the same state and action contract as win_bundle.h.
+priv fn provider_action(state: u64) -> u64 {
+    match state {
+        1 | 5 | 6 => 1u64,
+        2 | 3 | 9 | 10 => 2u64,
+        7 => 3u64,
+        _ => 0u64,
+    }
+}
+
+priv fn provider_button(state: u64) -> str {
+    match provider_action(state) {
+        1 => "Start advanced sensors",
+        2 => "Stop advanced sensors",
+        3 => "Get PawnIO",
+        _ => "",
+    }
+}
+
+priv fn provider_message(state: u64) -> str {
+    match state {
+        1 => "Only the sensor helper needs administrator approval.",
+        2 => "Reading CPU and motherboard sensors…",
+        3 => "Advanced sensors are publishing readings every second.",
+        4 => "Stopping advanced sensors…",
+        5 => "Approval canceled. Basic sensors are still available.",
+        6 => "Helper failed. Check PawnIO and approve as the same user.",
+        7 => "Advanced sensors need the separate PawnIO driver.",
+        8 => "Another sensor helper is running. Stop it in its original window.",
+        9 => "The helper found no supported readings on this PC.",
+        10 => "No recent readings from the helper. Check PawnIO.",
+        11 => "The PawnIO driver is stopped. Start it to use advanced sensors.",
+        _ => "",
+    }
+}
+
 priv fn draw_sensors(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
     let rows = sensor_rows(s)
     let card = panel_style(mut v, p, false, 16.0)
@@ -1001,6 +1040,20 @@ priv fn draw_sensors(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
     let filter_labels: Vec<str> = ["All", "Thermal", "Usage", "Power", "Clocks & fans", "I/O", "Pinned (${s.pinned.len()})"]
     let column_labels: Vec<str> = ["Sensor", "Current", "Minimum", "Peak", "Average"]
     v.col("sensors", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
+        if s.provider_state != 0 {
+            let active = s.provider_state == 3
+            let tint = if active { p.ok } else if s.provider_state > 4 && s.provider_state != 8 { p.warn } else { p.muted }
+            let detail = label_style(mut v, 13.0, ui.FACE_MEDIUM, tint)
+            let button = action_style(mut v, p, !active && provider_action(s.provider_state) == 1)
+            v.row("advanced", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                dot(mut v, "light", tint, 7.0)
+                v.text("message", provider_message(s.provider_state), detail)
+                v.spacer("fill", .Fill, .Hug)
+                if provider_action(s.provider_state) != 0 {
+                    v.button_box("helper", provider_button(s.provider_state), .Fixed(196.0), .Fixed(34.0), button, UiMsg.AdvancedSensors)
+                }
+            }
+        }
         v.row("filters", ui.Box { gap: 6.0, align: .Center }) { mut v =>
             for i in 0u64..filter_labels.len() {
                 let active = i == s.sensor_filter
@@ -1543,6 +1596,7 @@ priv fn handle_ui(mut s: UiState, msg: UiMsg) {
     match msg {
         .SelectTab { index } => { s.tab = index }
         .SelectSensorFilter { filter } => { s.sensor_filter = filter }
+        .AdvancedSensors => { s.provider_action = provider_action(s.provider_state) }
         .ToggleAuto => { s.auto_refresh = !s.auto_refresh }
         .ToggleLight => { s.light = !s.light }
         .Refresh => { s.refresh_count += 1u64 }
@@ -1691,6 +1745,14 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
     let signal = interactive
     let first_data = interactive
     loop {
+        if interactive && !opts.overlay && (state.tab == 1 || state.provider_action != 0) {
+            let status = WinProbe.helper(state.provider_action)
+            state.provider_action = 0
+            if status != state.provider_state {
+                state.provider_state = status
+                scene.invalidate()
+            }
+        }
         if state.starting && WinProbe.inventory_ready() != 0 {
             finish_inventory(mut state, probe_windows())
             last_ns = std.sys.Clock.now()
@@ -1725,6 +1787,9 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
         let elapsed = (std.num.max(before_poll, last_ns) - last_ns) / 1_000_000u64
         let remaining = state.interval_ms - std.num.min(state.interval_ms, elapsed)
         let wait = if state.starting || scene.wants_frame() { 16u64 } else if state.auto_refresh { remaining } else { 1000u64 }
+        if state.tab == 1 && (provider_action(state.provider_state) == 2 || state.provider_state == 4) {
+            wait = std.num.min(wait, 500u64)
+        }
         let alive = sh.poll_inputs_with(wait, mut slice, mut scene, mut state, text, draw_ui) { mut st, move msg, move sink =>
             handle_ui(mut st, msg)
             sink

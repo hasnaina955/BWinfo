@@ -72,8 +72,25 @@ internal static class BWinfoSensors
         view.Write(0, version);
     }
 
+    // The bundled GUI helper has no console. It follows the original window
+    // process and an explicit stop event, even if BWinfo exits unexpectedly.
     static int Main(string[] args)
     {
+        int pid;
+        if (args.Length == 2 && args[0] == "--session" && int.TryParse(args[1], out pid) && pid > 0)
+        {
+            try
+            {
+                using (Process parent = Process.GetProcessById(pid))
+                using (EventWaitHandle stop = EventWaitHandle.OpenExisting(
+                    @"Local\BWinfo-Stop-" + pid, EventWaitHandleRights.Synchronize))
+                {
+                    if (parent.HasExited || stop.WaitOne(0)) return 0;
+                    return Run(0, parent, stop);
+                }
+            }
+            catch (Exception) { return 4; }
+        }
         int seconds = 0;
         if (args.Length != 0 && (args.Length != 2 || args[0] != "--seconds" ||
             !int.TryParse(args[1], out seconds) || seconds < 1 || seconds > 86400))
@@ -81,6 +98,15 @@ internal static class BWinfoSensors
             Console.Error.WriteLine("Usage: BWinfoSensors.exe [--seconds 1..86400]");
             return 2;
         }
+        Console.CancelKeyPress += delegate(object sender, ConsoleCancelEventArgs e) {
+            e.Cancel = true;
+            Stop.Set();
+        };
+        return Run(seconds, null, Stop);
+    }
+
+    static int Run(int seconds, Process parent, EventWaitHandle stop)
+    {
         WindowsIdentity owner = WindowsIdentity.GetCurrent();
         if (!new WindowsPrincipal(owner).IsInRole(WindowsBuiltInRole.Administrator))
         {
@@ -91,10 +117,6 @@ internal static class BWinfoSensors
         security.SetAccessRuleProtection(true, false);
         security.AddAccessRule(new AccessRule<MemoryMappedFileRights>(
             owner.User, MemoryMappedFileRights.Read, AccessControlType.Allow));
-        Console.CancelKeyPress += delegate(object sender, ConsoleCancelEventArgs e) {
-            e.Cancel = true;
-            Stop.Set();
-        };
         try
         {
             using (var map = MemoryMappedFile.CreateNew(Name, Size, MemoryMappedFileAccess.ReadWrite,
@@ -105,7 +127,7 @@ internal static class BWinfoSensors
                 int version = 0;
                 try
                 {
-                    Console.WriteLine("Reading CPU and motherboard sensors. Press Ctrl+C to stop.");
+                    if (parent == null) Console.WriteLine("BWinfo  |  CPU and motherboard sensors  |  Ctrl+C to stop");
                     computer.Open();
                     Stopwatch lifetime = Stopwatch.StartNew();
                     int previous = -1;
@@ -115,10 +137,12 @@ internal static class BWinfoSensors
                         count = 0;
                         foreach (IHardware hardware in computer.Hardware) Collect(hardware);
                         Publish(view, version = unchecked(version + 2), start);
-                        if (previous != count) Console.WriteLine("{0} active channels", count);
+                        if (parent == null && previous != count)
+                            Console.WriteLine("{0:HH:mm:ss}    {1,3} active channels    1 s interval", DateTime.Now, count);
                         previous = count;
                     }
-                    while (!Stop.WaitOne(1000) && (seconds == 0 || lifetime.Elapsed.TotalSeconds < seconds));
+                    while (!stop.WaitOne(1000) && (parent == null || !parent.HasExited) &&
+                           (seconds == 0 || lifetime.Elapsed.TotalSeconds < seconds));
                 }
                 finally
                 {
