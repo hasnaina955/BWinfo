@@ -98,3 +98,16 @@ test "first Windows inventory populates readings once without a placeholder samp
     assert state.cpu_hist.len() == 1 && state.mem_hist.len() == 1
     assert state.cpu_measured && state.spikes[1] == 1
 }
+
+test "startup timing excludes loading and empty or incomplete inventories" {
+    let state = dashboard_state(empty_hw_report(), 0, false)
+    state.starting = true
+    finish_inventory(mut state, empty_hw_report())
+    assert !inventory_populated(state)
+    state.report.cpu.logical_threads = 4
+    assert !inventory_populated(state)
+    state.report.memory.total_kb = 8192
+    assert inventory_populated(state)
+    state.starting = true
+    assert !inventory_populated(state)
+}

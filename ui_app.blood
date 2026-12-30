@@ -1587,6 +1587,12 @@ priv fn handle_ui(mut s: UiState, msg: UiMsg) {
     }
 }
 
+// Match the Windows smoke test. A failed scan decodes as an empty report and
+// must not count as a populated view in the startup benchmark.
+priv fn inventory_populated(s: UiState) -> bool {
+    !s.starting && s.report.cpu.logical_threads > 0 && s.report.memory.total_kb > 0
+}
+
 priv fn finish_inventory(mut s: UiState, move report: HwReport) {
     s.report = move report
     s.starting = false
@@ -1680,9 +1686,9 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
             }
             return 0u8
         }
-        if !(kind is ui.engine.FrameKind.Idle) {
+        if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() {
             let _ = sh.present(mut scene, kind, false)
-            if signal && !state.starting {
+            if signal && inventory_populated(state) && !sh.has_pending_submit() {
                 WinProbe.signal_ready()
                 signal = false
             }

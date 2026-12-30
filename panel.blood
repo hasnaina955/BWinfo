@@ -55,7 +55,7 @@ priv fn run_windows_panel(mut state: UiState, hidden: bool) -> u8 needs { WinPro
             if state.above[i] { flags += [1u64, 2u64, 4u64][i] }
         }
         WinProbe.panel_show(summary.view_of(), body.view_of(), flags)
-        if signal && !state.starting {
+        if signal && visible && inventory_populated(state) {
             WinProbe.signal_ready()
             signal = false
         }
