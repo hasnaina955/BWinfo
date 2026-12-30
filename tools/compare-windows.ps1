@@ -110,6 +110,9 @@ function Measure-MonitorProcess {
     if (Get-Process -Name $peer -ErrorAction SilentlyContinue) {
         Write-Warning 'Both monitors are running. For independent trials, run only the target monitor.'
     }
+    if (Get-Process -Name BWinfoSensors -ErrorAction SilentlyContinue) {
+        Write-Warning 'This benchmark measures only the main process. Use workload-windows.ps1 for combined sensor helper costs.'
+    }
     $exe = Get-Item -LiteralPath $process.Path
     $samples = [Collections.Generic.List[object]]::new()
     Start-Sleep -Seconds $WarmupSeconds

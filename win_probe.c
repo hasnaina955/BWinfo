@@ -10,6 +10,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <winternl.h>
 #include <winioctl.h>
 #include <batclass.h>
 #include <iphlpapi.h>
@@ -934,6 +935,64 @@ static void emit_topology(StrBuf *sb, int *first, const CpuTopology *topology) {
     }
 }
 
+#include "win_sensors.h"
+
+// Shared with windows_mask in win_probe.blood. The four high bits request
+// rate/health channels for filtered CSV without collecting unrelated devices.
+enum WinSections {
+    W_SYS = 1, W_CPU = 2, W_MEM = 4, W_DISK = 8, W_NET = 16, W_PCI = 32,
+    W_USB = 64, W_SENSORS = 128, W_POWER = 256, W_CPU_RATES = 512,
+    W_DISK_RATES = 1024, W_NET_RATES = 2048, W_BATTERY = 4096, W_FULL = 8191
+};
+
+// At short intervals PDH's formatted inverse timer drops cores when its
+// measured idle delta overshoots wall time. Use the scheduler's own total
+// (kernel includes idle) so both deltas are in the same clock domain.
+typedef SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION CpuTimes;
+typedef NTSTATUS (NTAPI *QuerySystemFn)(SYSTEM_INFORMATION_CLASS, PVOID, ULONG, PULONG);
+
+static int cpu_interval(const CpuTimes *a, const CpuTimes *b, double *value) {
+    if (b->KernelTime.QuadPart < a->KernelTime.QuadPart ||
+        b->UserTime.QuadPart < a->UserTime.QuadPart ||
+        b->IdleTime.QuadPart < a->IdleTime.QuadPart) return 0;
+    uint64_t kernel = b->KernelTime.QuadPart - a->KernelTime.QuadPart;
+    uint64_t user = b->UserTime.QuadPart - a->UserTime.QuadPart;
+    uint64_t idle = b->IdleTime.QuadPart - a->IdleTime.QuadPart;
+    if (!(kernel + user) || idle > kernel + user) return 0;
+    *value = 100.0 * (double)(kernel + user - idle) / (double)(kernel + user);
+    return 1;
+}
+
+static int emit_core_times(StrBuf *sb, int *first) {
+    static CpuTimes previous[64];
+    static ULONG previous_size;
+    // A single group has an unambiguous mapping to PDH's cpu0,N IDs.
+    // Larger systems and unrecognized SDK structures use the PDH fallback.
+    if (GetActiveProcessorGroupCount() != 1) return 0;
+    QuerySystemFn query = (QuerySystemFn)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation");
+    CpuTimes times[64];
+    ULONG bytes = 0;
+    if (!query || query(SystemProcessorPerformanceInformation, times, sizeof(times), &bytes) < 0 ||
+        !bytes || bytes > sizeof(times) || bytes != GetActiveProcessorCount(0) * sizeof(CpuTimes)) {
+        previous_size = 0;
+        return 0;
+    }
+    if (previous_size == bytes) {
+        for (unsigned i = 0; i < bytes / sizeof(CpuTimes); ++i) {
+            double pct;
+            if (!cpu_interval(&previous[i], &times[i], &pct)) continue;
+            char id[32], label[32], value[32];
+            snprintf(id, sizeof(id), "cpu0,%u", i);
+            snprintf(label, sizeof(label), "CPU 0,%u", i);
+            snprintf(value, sizeof(value), "%.1f%%", pct);
+            emit_sensor_item(sb, first, id, "cpu-core-load", label, value);
+        }
+    }
+    memcpy(previous, times, bytes);
+    previous_size = bytes;
+    return 1;
+}
+
 // A single cached PDH query feeds all instances, including multi-socket systems.
 // Rate counters have no valid reading until two samples have been collected.
 typedef struct {
@@ -1370,11 +1429,70 @@ typedef struct {
     char description[512];
 } GpuAdapter;
 
-static void emit_dxgi_and_pdh_sensors(StrBuf *sb, int *first, int live) {
+static void signal_measurement(const wchar_t *variable);
+enum { COUNTER_BITS = W_SENSORS | W_CPU_RATES | W_NET_RATES | W_DISK_RATES };
+static HANDLE counter_start;
+static unsigned pdh_mask = 0;
+static PDH_HQUERY pdh_query = NULL;
+static PDH_HCOUNTER hc_vram = NULL;
+static PDH_HCOUNTER hc_tz = NULL;
+
+static void prepare_counters(unsigned mask) {
+    unsigned active = mask & COUNTER_BITS;
+    int detailed = (mask & W_SENSORS) != 0;
+    if (!active) return;
+    if (pdh_mask != active) {
+        if (pdh_query) PdhCloseQuery(pdh_query);
+        pdh_query = NULL;
+        hc_vram = hc_tz = NULL;
+        pdh_mask = active;
+        if (PdhOpenQueryW(NULL, 0, &pdh_query) == ERROR_SUCCESS && pdh_query) {
+            for (size_t i = 0; i < ARRAYSIZE(metrics); i++) {
+                metrics[i].handle = NULL;
+                unsigned group = !strncmp(metrics[i].kind, "cpu-", 4) ? W_CPU_RATES :
+                                 !strncmp(metrics[i].kind, "net-", 4) ? W_NET_RATES : W_DISK_RATES;
+                if (!(active & group)) continue;
+                if (PdhAddEnglishCounterW(pdh_query, metrics[i].path, 0, &metrics[i].handle) != ERROR_SUCCESS)
+                    metrics[i].handle = NULL;
+            }
+            if (detailed && PdhAddEnglishCounterW(pdh_query, L"\\GPU Adapter Memory(*)\\Dedicated Usage", 0, &hc_vram) != ERROR_SUCCESS) {
+                hc_vram = NULL;
+            }
+            if (detailed && PdhAddEnglishCounterW(pdh_query, L"\\Thermal Zone Information(*)\\High Precision Temperature", 0, &hc_tz) != ERROR_SUCCESS) {
+                hc_tz = NULL;
+            }
+        } else {
+            pdh_query = NULL;
+        }
+    }
+}
+
+// PDH initializes Windows performance providers on the first AddCounter.
+// This worker owns the query and all metric handles until the join below.
+// It never touches DXGI, the sensor buffer, or the app's history.
+static unsigned __stdcall start_counters(void *unused) {
+    (void)unused;
+    prepare_counters(W_FULL);
+    if (pdh_query && PdhCollectQueryData(pdh_query) == ERROR_SUCCESS)
+        signal_measurement(L"BWINFO_COUNTERS_EVENT");
+    return 0;
+}
+
+static int finish_counter_start(DWORD timeout) {
+    if (!counter_start) return 1;
+    if (WaitForSingleObject(counter_start, timeout) != WAIT_OBJECT_0) return 0;
+    CloseHandle(counter_start);
+    counter_start = NULL;
+    return 1;
+}
+
+static void emit_dxgi_and_pdh_sensors(StrBuf *sb, int *first, int live, unsigned mask) {
+    int detailed = (mask & W_SENSORS) != 0;
+    int native_cores = (mask & W_CPU_RATES) && emit_core_times(sb, first);
     static GpuAdapter adapters[16];
     static unsigned count = 0;
     static int scanned = 0;
-    if (!live || !scanned) {
+    if (detailed && (!live || !scanned)) {
         count = 0;
         scanned = 1;
         IDXGIFactory1 *fac = NULL;
@@ -1403,30 +1521,16 @@ static void emit_dxgi_and_pdh_sensors(StrBuf *sb, int *first, int live) {
         }
     }
 
-    static int pdh_done = 0;
-    static PDH_HQUERY q = NULL;
-    static PDH_HCOUNTER hc_vram = NULL;
-    static PDH_HCOUNTER hc_tz = NULL;
-    if (!pdh_done) {
-        pdh_done = 1;
-        if (PdhOpenQueryW(NULL, 0, &q) == ERROR_SUCCESS && q) {
-            for (size_t i = 0; i < ARRAYSIZE(metrics); i++) {
-                if (PdhAddEnglishCounterW(q, metrics[i].path, 0, &metrics[i].handle) != ERROR_SUCCESS)
-                    metrics[i].handle = NULL;
-            }
-            if (PdhAddEnglishCounterW(q, L"\\GPU Adapter Memory(*)\\Dedicated Usage", 0, &hc_vram) != ERROR_SUCCESS) {
-                hc_vram = NULL;
-            }
-            if (PdhAddEnglishCounterW(q, L"\\Thermal Zone Information(*)\\High Precision Temperature", 0, &hc_tz) != ERROR_SUCCESS) {
-                hc_tz = NULL;
-            }
-        } else {
-            q = NULL;
+    // Never contend with an initializing provider. On Windows interactive
+    // startup, rate counters appear on the first refresh after they warm up.
+    if (!finish_counter_start(0)) return;
+    prepare_counters(mask);
+    if (!(mask & COUNTER_BITS)) return;
+    if (pdh_query && PdhCollectQueryData(pdh_query) == ERROR_SUCCESS) {
+        for (size_t i = 0; i < ARRAYSIZE(metrics); i++) {
+            if (native_cores && !strcmp(metrics[i].kind, "cpu-core-load")) continue;
+            emit_metric(sb, first, &metrics[i]);
         }
-    }
-
-    if (q && PdhCollectQueryData(q) == ERROR_SUCCESS) {
-        for (size_t i = 0; i < ARRAYSIZE(metrics); i++) emit_metric(sb, first, &metrics[i]);
         if (hc_vram) {
             DWORD bsz = 0, icnt = 0;
             PdhGetFormattedCounterArrayW(hc_vram, PDH_FMT_LARGE, &bsz, &icnt, NULL);
@@ -1703,25 +1807,28 @@ static void emit_battery_sensors(StrBuf *sb, int *first, int live) {
     for (unsigned i = 0; i < count; i++) emit_battery(sb, first, &samples[i]);
 }
 
-static void emit_sensors(StrBuf *sb, int live, const CpuTopology *topology) {
+static void emit_sensors(StrBuf *sb, int live, const CpuTopology *topology, unsigned mask) {
     sb_str(sb, ",\"sensors\":[");
     int first = 1;
     double cpu_pct = 0.0;
-    if (sample_cpu_load_pct(&cpu_pct)) {
+    if ((mask & W_CPU_RATES) && sample_cpu_load_pct(&cpu_pct)) {
         char val[32];
         snprintf(val, sizeof(val), "%.1f%%", cpu_pct);
         emit_sensor_item(sb, &first, "cpu/load", "cpu-load", "CPU Load", val);
     }
-    if (!live) {
-        emit_topology(sb, &first, topology);
-        emit_displays(sb, &first);
+    if (mask & W_SENSORS) {
+        if (!live) {
+            emit_topology(sb, &first, topology);
+            emit_displays(sb, &first);
+        }
+        emit_amd_adl_sensors(sb, &first);
+        emit_nvml_sensors(sb, &first);
+        emit_independent_sensors(sb, &first);
+        emit_hwinfo_shm_sensors(sb, &first);
     }
-    emit_drive_health(sb, &first);
-    emit_battery_sensors(sb, &first, live);
-    emit_amd_adl_sensors(sb, &first);
-    emit_nvml_sensors(sb, &first);
-    emit_dxgi_and_pdh_sensors(sb, &first, live);
-    emit_hwinfo_shm_sensors(sb, &first);
+    if (mask & (W_SENSORS | W_DISK_RATES)) emit_drive_health(sb, &first);
+    if (mask & W_BATTERY) emit_battery_sensors(sb, &first, live);
+    emit_dxgi_and_pdh_sensors(sb, &first, live, mask);
     sb_str(sb, "]");
 }
 
@@ -1757,8 +1864,9 @@ static void emit_power(StrBuf *sb) {
     sb_str(sb, "]");
 }
 
-static StrBuf collect_json(int live) {
-    prime_cpu_load();
+static StrBuf collect_json(int live, unsigned mask) {
+    if (mask & W_CPU_RATES) prime_cpu_load();
+    if (mask & W_SENSORS) start_independent_sensors();
     StrBuf sb = {0};
     CpuTopology topology = {0};
     sb_raw(&sb, "{", 1);
@@ -1766,16 +1874,16 @@ static StrBuf collect_json(int live) {
         sb_str(&sb, "\"uptime_secs\":");
         sb_u64(&sb, GetTickCount64() / 1000);
     } else {
-        emit_system(&sb);
-        emit_cpu(&sb, &topology);
-        emit_disks(&sb);
-        emit_pci(&sb);
-        emit_usb(&sb);
+        if (mask & W_SYS) emit_system(&sb); else sb_str(&sb, "\"system\":null");
+        if (mask & (W_CPU | W_SENSORS)) emit_cpu(&sb, &topology); else sb_str(&sb, ",\"cpu\":null");
+        if (mask & (W_DISK | W_SENSORS | W_DISK_RATES)) emit_disks(&sb); else sb_str(&sb, ",\"disks\":[]");
+        if (mask & W_PCI) emit_pci(&sb); else sb_str(&sb, ",\"pci\":[]");
+        if (mask & W_USB) emit_usb(&sb); else sb_str(&sb, ",\"usb\":[]");
     }
-    emit_memory(&sb);
-    emit_network(&sb);
-    emit_sensors(&sb, live, &topology);
-    emit_power(&sb);
+    if (mask & W_MEM) emit_memory(&sb); else sb_str(&sb, ",\"memory\":null");
+    if (mask & W_NET) emit_network(&sb); else sb_str(&sb, ",\"network\":[]");
+    emit_sensors(&sb, live, &topology, mask);
+    if (mask & W_POWER) emit_power(&sb); else sb_str(&sb, ",\"power\":[]");
     sb_raw(&sb, "}", 1);
 
     return sb;
@@ -1786,6 +1894,7 @@ static StrBuf collect_json(int live) {
 static HANDLE first_scan;
 static StrBuf pending;
 static int pending_mode = -1;
+static unsigned pending_mask;
 
 static void discard_pending(void) {
     free(pending.data);
@@ -1795,7 +1904,9 @@ static void discard_pending(void) {
 
 static unsigned __stdcall scan_inventory(void *unused) {
     (void)unused;
-    pending = collect_json(0);
+    counter_start = (HANDLE)_beginthreadex(NULL, 0, start_counters, NULL, 0, NULL);
+    pending = collect_json(0, W_FULL);
+    pending_mask = W_FULL;
     pending_mode = 0;
     return 0;
 }
@@ -1819,14 +1930,17 @@ static void join_inventory(void) {
 
 void bwinfo_win_close_inventory(void) {
     join_inventory();
+    finish_counter_start(INFINITE);
     discard_pending();
 }
 
-static uint64_t read_sample(uint8_t *buf, size_t len, int live) {
+static uint64_t read_sample(uint8_t *buf, size_t len, int live, unsigned mask) {
     join_inventory();
-    if (pending_mode != live) {
+    if (pending_mode != live || pending_mask != mask) {
         discard_pending();
-        pending = collect_json(live);
+        if (!live && (mask & W_SENSORS)) prime_independent_sensor_snapshot();
+        pending = collect_json(live, mask);
+        pending_mask = mask;
         pending_mode = live;
     }
     size_t need = pending.oom ? 0 : pending.len;
@@ -1839,12 +1953,21 @@ static uint64_t read_sample(uint8_t *buf, size_t len, int live) {
     return need;
 }
 
-uint64_t bwinfo_win_probe_json(uint8_t *buf, size_t len) {
-    return read_sample(buf, len, 0);
+void bwinfo_win_stop_sensors(void) {
+    stop_independent_sensors();
+    if (finish_counter_start(INFINITE) && pdh_query) {
+        PdhCloseQuery(pdh_query);
+        pdh_query = NULL;
+        pdh_mask = 0;
+    }
 }
 
-uint64_t bwinfo_win_live_json(uint8_t *buf, size_t len) {
-    return read_sample(buf, len, 1);
+uint64_t bwinfo_win_probe_json(uint64_t mask, uint8_t *buf, size_t len) {
+    return read_sample(buf, len, 0, (unsigned)mask);
+}
+
+uint64_t bwinfo_win_live_json(uint64_t mask, uint8_t *buf, size_t len) {
+    return read_sample(buf, len, 1, (unsigned)mask);
 }
 
 uint64_t bwinfo_win_enable_vt(void) {
@@ -1872,10 +1995,10 @@ void bwinfo_win_attach_parent_console(void) {
 
 // Benchmarks can time the first populated presentation, independently of
 // window creation. Normal launches allocate no event or timing resources.
-void bwinfo_win_signal_ready(void) {
+static void signal_measurement(const wchar_t *variable) {
     wchar_t name[80];
     const wchar_t prefix[] = L"Local\\BWinfoReady-";
-    DWORD n = GetEnvironmentVariableW(L"BWINFO_READY_EVENT", name, ARRAYSIZE(name));
+    DWORD n = GetEnvironmentVariableW(variable, name, ARRAYSIZE(name));
     if (n != ARRAYSIZE(prefix) - 1 + 32 || wcsncmp(name, prefix, ARRAYSIZE(prefix) - 1)) return;
     if (wcsspn(name + ARRAYSIZE(prefix) - 1, L"0123456789abcdef") != 32) return;
     HANDLE event = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
@@ -1884,6 +2007,9 @@ void bwinfo_win_signal_ready(void) {
         CloseHandle(event);
     }
 }
+
+void bwinfo_win_signal_ready(void) { signal_measurement(L"BWINFO_READY_EVENT"); }
+void bwinfo_win_signal_first(void) { signal_measurement(L"BWINFO_FIRST_EVENT"); }
 
 #else
 #include "win_probe_stubs.c"

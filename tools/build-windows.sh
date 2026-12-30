@@ -38,7 +38,7 @@ win=(--target=x86_64-w64-windows-gnu --sysroot="$sdk")
 ui=(-include "$project/tools/windows-ui.h" -Ipkg/ui -Ipkg/ui/mac -Ipkg/ui/win -std=c23 -DWIN32_LEAN_AND_MEAN -DNOMINMAX
     -DCOBJMACROS -D_UNICODE -DUNICODE -D_WIN32_WINNT=0x0A00 -Wno-cpp
     -Wno-cast-function-type-mismatch -ffunction-sections -fdata-sections -O2)
-for file in pkg/ui/linux/wayland_stubs.c pkg/ui/win/{text_win,d3d12_win,uia_win,shell_win}.c; do
+for file in pkg/ui/linux/wayland_stubs.c pkg/ui/win/{text_win,uia_win}.c "$project/tools/windows-software.c" "$project/tools/windows-software-shell.c"; do
     clang "${win[@]}" "${ui[@]}" -c "$file" -o "$objdir/$(basename "$file" .c).obj"
 done
 clang "${win[@]}" -Wno-cpp -Wno-cast-function-type-mismatch -ffunction-sections -Os -c "$project/win_probe.c" -o "$objdir/win_probe.obj"
@@ -50,7 +50,7 @@ clang "${win[@]}" -fuse-ld=lld -mwindows -Wl,-e,mainCRTStartup -L"$gcc_lib" -Wl,
     -Wl,--gc-sections,--no-insert-timestamp,--dynamicbase,--nxcompat,--high-entropy-va \
     -s -static -o "$tmp/bwinfo.exe" "$objdir"/*.obj "$tmp"/blood-obj/*.obj \
     -ladvapi32 -liphlpapi -lsetupapi -lpsapi -lpdh -ld3d12 -ldxgi -ldwrite -ldwmapi -ldcomp \
-    -limm32 -lole32 -loleaut32 -ldxguid -luser32 -lgdi32 -lsynchronization -lbcrypt -lws2_32 \
+    -limm32 -lole32 -loleaut32 -lwbemuuid -ldxguid -luser32 -lgdi32 -lsynchronization -lbcrypt -lws2_32 \
     -luuid -lntdll -lshell32 -lcomctl32 -lwinmm -luserenv -lversion -lrpcrt4 -lshlwapi \
     -lcrypt32 -lwintrust -ldbghelp -lucrt
 install -m 755 "$tmp/bwinfo.exe" "$out"

@@ -50,7 +50,7 @@ function Measure-View([string] $View) {
     $times = [Collections.Generic.List[object]]::new()
     for ($trial = 1; $trial -le $count; $trial++) {
         $child = $null
-        $ready = $null
+        $ready = $first = $counters = $null
         $started = $false
         try {
             if ($attach) {
@@ -59,32 +59,41 @@ function Measure-View([string] $View) {
                 Write-Host "$View launch $trial of $count"
                 $name = 'Local\BWinfoReady-' + [guid]::NewGuid().ToString('N')
                 $ready = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::ManualReset, $name)
+                $earlyName = 'Local\BWinfoReady-' + [guid]::NewGuid().ToString('N')
+                $first = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::ManualReset, $earlyName)
+                $counterName = 'Local\BWinfoReady-' + [guid]::NewGuid().ToString('N')
+                $counters = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::ManualReset, $counterName)
                 $child = [Diagnostics.Process]::new()
                 $child.StartInfo.UseShellExecute = $false
                 $child.StartInfo.FileName = $Exe
                 if ($View -eq 'Panel') { $child.StartInfo.Arguments = '--panel' }
                 $child.StartInfo.EnvironmentVariables['BWINFO_READY_EVENT'] = $name
+                $child.StartInfo.EnvironmentVariables['BWINFO_FIRST_EVENT'] = $earlyName
+                $child.StartInfo.EnvironmentVariables['BWINFO_COUNTERS_EVENT'] = $counterName
                 $watch = [Diagnostics.Stopwatch]::StartNew()
                 $started = $child.Start()
                 if (!$started) { throw 'Could not launch BWinfo.' }
                 $windowMs = $null
-                $dataMs = $null
+                $dataMs = $firstMs = $counterMs = $null
                 do {
+                    if ($counters.WaitOne(0) -and $null -eq $counterMs) { $counterMs = $watch.ElapsedMilliseconds }
+                    if ($first.WaitOne(0) -and $null -eq $firstMs) { $firstMs = $watch.ElapsedMilliseconds }
                     if ($ready.WaitOne(0) -and $null -eq $dataMs) { $dataMs = $watch.ElapsedMilliseconds }
                     $child.Refresh()
                     if ($child.HasExited) { throw "BWinfo exited during startup ($($child.ExitCode))." }
                     if ($null -eq $windowMs -and $child.MainWindowHandle -ne [IntPtr]::Zero) {
                         $windowMs = $watch.ElapsedMilliseconds
                     }
-                    if ($null -ne $windowMs -and ($null -ne $dataMs -or (!$RequireReady -and $watch.ElapsedMilliseconds - $windowMs -ge 3000))) { break }
+                    $counterDone = $null -eq $firstMs -or $null -ne $counterMs -or ($null -ne $dataMs -and $watch.ElapsedMilliseconds - $dataMs -ge 3000)
+                    if ($null -ne $windowMs -and (($null -ne $dataMs -and $counterDone) -or (!$RequireReady -and $watch.ElapsedMilliseconds - $windowMs -ge 3000))) { break }
                     if ($watch.Elapsed.TotalSeconds -gt 60) { throw "Timed out waiting for $View." }
                     [Threading.Thread]::Sleep(10)
                 } while ($true)
                 $actual = if ($child.MainWindowTitle -like '*Sensor panel*') { 'Panel' } else { 'Dashboard' }
                 if ($View -ne 'Default' -and $View -ne $actual) { throw "Requested $View but Windows opened $actual. Record that view separately with -Mode $actual." }
                 if (!$child.Responding) { throw "$View is unresponsive." }
-                $times.Add([pscustomobject]@{ trial = $trial; windowMs = $windowMs; populatedMs = $dataMs })
-                Write-Host "$actual window observed at $windowMs ms. Data signal (ms): $dataMs"
+                $times.Add([pscustomobject]@{ trial = $trial; windowMs = $windowMs; firstDataMs = $firstMs; populatedMs = $dataMs; pdhPrimedMs = $counterMs })
+                Write-Host "$actual window observed at $windowMs ms. CPU and RAM (ms): $firstMs. Populated view (ms): $dataMs. Windows counters primed (ms): $counterMs"
             }
             if ($trial -eq $count) {
                 Write-Host "Leave $View visible and idle. Warming up for $WarmupSeconds s and measuring for $Seconds s."
@@ -106,6 +115,8 @@ function Measure-View([string] $View) {
                 }
             }
         } finally {
+            if ($counters) { $counters.Dispose() }
+            if ($first) { $first.Dispose() }
             if ($ready) { $ready.Dispose() }
             if (!$attach -and $child) {
                 try {

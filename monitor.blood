@@ -166,7 +166,7 @@ priv fn run_monitor(cfg: CliConfig, move report: HwReport, windows: bool, plan: 
         if target_ns < now { target_ns += ((now - target_ns) / period_ns + 1) * period_ns }
         if target_ns > now { std.sys.Clock.sleep(std.time.nanos(target_ns - now)) }
         if windows {
-            refresh_windows(mut report)
+            refresh_windows_selected(mut report, windows_mask(plan))
         } else {
             let .Some(last) = previous else { return 1 }
             refresh_selected(mut report, cfg.root, mut last, std.sys.Clock.now(), plan)

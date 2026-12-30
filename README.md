@@ -48,7 +48,7 @@ The screenshots and [Bloodshot film](docs/redline/README.md) use a simulated wor
 
 BWinfo was previously named bhwinfo. Existing NDJSON recordings still work.
 
-The portable `bwinfo.exe` launches the dashboard on Windows 10 or 11 x64. Run it from an ordinary user account. It uses the Windows Direct3D 12 and DirectWrite libraries. If the graphics host cannot open, BWinfo tries a Win32 sensor panel. Choose the panel directly on older GPUs or remote desktops.
+The portable `bwinfo.exe` launches the dashboard on Windows 10 or 11 x64. Run it from an ordinary user account. The normal window uses a low-memory software renderer with DirectWrite. Set `BWINFO_D3D12=1` to use the Direct3D 12 renderer. Offscreen screenshots still use the GPU path. If the graphics host cannot open, BWinfo tries a Win32 sensor panel. Choose the panel directly on older GPUs or remote desktops.
 
 ```powershell
 .\bwinfo.exe --panel
@@ -63,7 +63,7 @@ See [hardware coverage and testing](docs/coverage.md) for supported readings, fe
 
 ### Measuring startup and RAM
 
-The development build opens without a separate console or an elevation prompt. Live device discovery overlaps window creation. Use `--panel` to monitor sensors without starting the Direct3D renderer. CLI calls preserve redirected output and attach to an existing terminal when needed. Windows shells can return immediately for GUI executables. Use `.\bwinfo.exe --version | Out-String` in PowerShell or `start "" /wait bwinfo.exe --version` in Command Prompt when the shell must wait.
+The development build opens without a separate console or an elevation prompt. Live device discovery overlaps window creation. Use `--panel` for the compact native sensor table. CPU and memory appear first, followed by the device inventory. Windows performance counters initialize in parallel and join the live view on a later refresh. CLI calls preserve redirected output and attach to an existing terminal when needed. Windows shells can return immediately for GUI executables. Use `.\bwinfo.exe --version | Out-String` in PowerShell or `start "" /wait bwinfo.exe --version` in Command Prompt when the shell must wait.
 
 See the [Windows startup and memory protocol](docs/coverage.md#startup-and-idle-memory-on-windows) for the benchmark included in development ZIPs.
 
@@ -140,6 +140,8 @@ The recording is held in memory as text, with one report decoded at a time. Limi
 **Linux** uses procfs and sysfs. It reads CPU topology and frequencies, memory and swap, BIOS and motherboard details, PCI and USB devices, block storage, network counters, pressure stalls, thermal zones, fans, hwmon voltage and power, GPU activity and VRAM, and battery health. It uses SMBIOS or EDAC for memory modules, EDAC for memory errors, and DRM and EDID for displays. A reported supported display mode can differ from the active mode.
 
 **Windows** uses Win32, CPUID, DXGI, and performance counters. It can read processor activity, disk and network throughput, memory, display modes, SMBIOS DIMMs, PCI and USB devices, storage, power, and ACPI thermal zones. Compatible NVMe drives expose SMART health, spare capacity, warning flags, temperatures and lifetime counters. Drive queries are cached for 30 seconds and detailed battery readings for 15 seconds between rescans. The probe also reports CPU cache topology, hybrid core classes, battery wear and per-adapter VRAM when available. AMD ADL, NVIDIA NVML, and HWiNFO64 shared memory provide additional readings when available.
+
+For CPU die and board temperatures, fans and power without HWiNFO, see [independent Windows sensors](docs/sensor-sources.md). The optional BWinfoSensors helper requires its own administrator approval. For repeatable timing and resource tests, see [Windows workloads](docs/workload-windows.md).
 
 Readings depend on drivers, permissions, and virtualization. A VM or WSL guest may see only a subset of host devices. Periodic refreshes reuse static hardware inventory. Rescan after connecting a new device.
 

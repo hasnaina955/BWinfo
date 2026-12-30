@@ -1449,7 +1449,12 @@ priv fn draw_ui(s: UiState, mut v: ui.View<UiMsg>) {
                 dot(mut v, "pulse", p.crimson, 10.0)
                 v.text("brand", "BWinfo", brand)
             }
-            v.text("detail", "Reading hardware and sensors…", detail)
+            if has_core_inventory(s) {
+                let headline = label_style(mut v, 19.0, ui.FACE_SEMIBOLD, p.text)
+                v.text("processor", compact_text(s.report.cpu.model, if s.overlay { 30u64 } else { 80u64 }), headline)
+                v.text("capacity", early_summary(s.report), detail)
+            }
+            v.text("detail", "Scanning devices and sensors…", detail)
         }
         return
     }
@@ -1589,6 +1594,15 @@ priv fn handle_ui(mut s: UiState, msg: UiMsg) {
 
 // Match the Windows smoke test. A failed scan decodes as an empty report and
 // must not count as a populated view in the startup benchmark.
+priv fn has_core_inventory(s: UiState) -> bool {
+    s.report.cpu.logical_threads > 0 && s.report.memory.total_kb > 0 && !s.report.cpu.model.is_empty()
+}
+
+priv fn early_summary(report: HwReport) -> str {
+    let memory = report.memory
+    "${report.cpu.physical_cores} cores · ${report.cpu.logical_threads} threads · ${format_kib(memory.used_kb)} / ${format_kib(memory.total_kb)} RAM"
+}
+
 priv fn inventory_populated(s: UiState) -> bool {
     !s.starting && s.report.cpu.logical_threads > 0 && s.report.memory.total_kb > 0
 }
@@ -1619,9 +1633,14 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
     // Start device discovery in parallel with the native window and renderer.
     // Replays and offline screenshots must never race a live inventory.
     let screenshot = !opts.screenshot_path.is_empty()
-    let starting = windows && !replay && !screenshot && WinProbe.start_inventory() != 0
+    // Collect the bounded CPU + memory snapshot before starting the single
+    // background producer. Never count it as a live history or sensor sample.
+    let interactive = windows && !replay && !screenshot
+    let initial = if interactive { probe_windows_selected(6, false) }
+        else if replay { empty_hw_report() } else { load_live_report(opts.root, opts.include_loop) }
+    let starting = interactive && WinProbe.start_inventory() != 0
+    if interactive && !starting { initial = probe_windows() }
     defer { if starting { WinProbe.close_inventory() } }
-    let initial = if replay || starting { empty_hw_report() } else { load_live_report(opts.root, opts.include_loop) }
     let init_theme = active_theme(opts.start_light)
     let state = dashboard_state(move initial, opts.start_tab, opts.start_light)
     state.starting = starting
@@ -1669,7 +1688,8 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
     let text = ui.OutlineText {}
     let last_ns = std.sys.Clock.now()
 
-    let signal = windows && !screenshot && !replay
+    let signal = interactive
+    let first_data = interactive
     loop {
         if state.starting && WinProbe.inventory_ready() != 0 {
             finish_inventory(mut state, probe_windows())
@@ -1688,6 +1708,10 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
         }
         if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() {
             let _ = sh.present(mut scene, kind, false)
+            if first_data && has_core_inventory(state) && !sh.has_pending_submit() {
+                WinProbe.signal_first()
+                first_data = false
+            }
             if signal && inventory_populated(state) && !sh.has_pending_submit() {
                 WinProbe.signal_ready()
                 signal = false

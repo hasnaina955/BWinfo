@@ -295,7 +295,12 @@ priv fn run_cli_native(move cfg: CliConfig, windows: bool) -> u8 needs { std.sys
     }
     let native_windows = windows && cfg.root.is_empty()
     let plan = cli_probe_plan(cfg)
-    let report = if native_windows { probe_windows() }
+    // CSV omits device descriptions but still needs disk health and network totals.
+    if native_windows && cfg.mode == .Csv {
+        plan.sections.show_net = cfg.opts.show_net
+        plan.disk_rates = plan.disk_rates || cfg.opts.show_disk
+    }
+    let report = if native_windows { probe_windows_selected(windows_mask(plan), plan.sections.show_sensors) }
         else { probe_selected(cfg.root, cfg.include_loop, plan) }
     run_monitor(cfg, move report, native_windows, plan)
 }
@@ -322,6 +327,7 @@ pub fn main() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, s
             if windows { WinProbe.attach_parent_console() }
             run_cli_native(move cfg, windows)
         }
+        if windows { WinProbe.stop_sensors() }
         if code != 0 { std.sys.Process.exit(code) }
     }
 }

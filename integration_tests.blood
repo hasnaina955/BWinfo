@@ -63,7 +63,7 @@ test "Windows refresh retains static sensors once and discards stale readings on
         SensorInfo { name: "cpu", kind: "cpu-load", label: "CPU", value: "98%" },
     ]
     let next = WindowsLive {
-        uptime_secs: 23, memory: report.memory.clone(), network: [], power: [],
+        uptime_secs: 23, memory: .Some(report.memory.clone()), network: [], power: [],
         sensors: [SensorInfo { name: "gpu", kind: "gpu-load", label: "GPU", value: "55%" }],
     }
     apply_windows_sample(mut report, .Some(next))
@@ -71,4 +71,30 @@ test "Windows refresh retains static sensors once and discards stale readings on
     assert report.sensors.len() == 2 && report.sensors[0].value == "55%" && report.sensors[1] == display
     apply_windows_sample(mut report, .None)
     assert report.sensors.len() == 1 && report.sensors[0] == display
+}
+
+test "Windows selective probes avoid unrelated sensor initialization" {
+    assert windows_mask(full_plan()) == 8191
+    assert windows_mask(cli_probe_plan(parse_args(["--mem"]))) == 4
+    assert windows_mask(cli_probe_plan(parse_args(["--cpu", "--mem"]))) == 6
+    assert windows_mask(cli_probe_plan(parse_args(["--pci"]))) == 32
+    assert windows_mask(cli_probe_plan(parse_args(["--csv", "--mem"]))) == 4
+    assert windows_mask(cli_probe_plan(parse_args(["--json", "--mem"]))) == 8191
+    assert windows_mask(cli_probe_plan(parse_args(["--mem", "--alert-temp", "75"]))) == 4740
+}
+
+test "early Windows summary requires real processor and memory data" {
+    let report = empty_hw_report()
+    report.cpu.model = "Test CPU"
+    report.cpu.logical_threads = 12
+    report.cpu.physical_cores = 6
+    let state = dashboard_state(move report, 0, false)
+    state.starting = true
+    assert !has_core_inventory(state)
+    state.report.memory.total_kb = 8192
+    assert has_core_inventory(state)
+    assert early_summary(state.report).contains("6 cores")
+    assert !inventory_populated(state)
+    state.starting = false
+    assert inventory_populated(state)
 }

@@ -5,11 +5,13 @@ pub extern service WinProbe {
     fn panel_show(summary: [u8], body: [u8], flags: u64) = "bwinfo_win_panel_show"
     fn panel_poll(timeout: u64) -> u64 = "bwinfo_win_panel_poll"
     fn panel_close() = "bwinfo_win_panel_close"
-    fn probe_json(mut buf: [u8]) -> u64 = "bwinfo_win_probe_json"
-    fn live_json(mut buf: [u8]) -> u64 = "bwinfo_win_live_json"
+    fn probe_json(mask: u64, mut buf: [u8]) -> u64 = "bwinfo_win_probe_json"
+    fn live_json(mask: u64, mut buf: [u8]) -> u64 = "bwinfo_win_live_json"
     fn firmware(mut buf: [u8]) -> u64 = "bwinfo_win_firmware"
     fn enable_vt() -> u64 = "bwinfo_win_enable_vt"
     fn attach_parent_console() = "bwinfo_win_attach_parent_console"
+    fn signal_first() = "bwinfo_win_signal_first"
+    fn stop_sensors() = "bwinfo_win_stop_sensors"
     fn signal_ready() = "bwinfo_win_signal_ready"
     fn start_inventory() -> u64 = "bwinfo_win_start_inventory"
     fn inventory_ready() -> u64 = "bwinfo_win_inventory_ready"
@@ -107,23 +109,58 @@ priv fn empty_hw_report() -> HwReport {
     }
 }
 
+// This private bridge format allows absent objects without fabricating values.
+// The public JSON and NDJSON formats still use a complete HwReport.
+@derive(std.Json)
+struct WindowsInventory {
+    system: Option<SysInfo>,
+    cpu: Option<CpuInfo>,
+    memory: Option<MemInfo>,
+    disks: Vec<DiskInfo>,
+    network: Vec<NetInfo>,
+    pci: Vec<PciDevice>,
+    usb: Vec<UsbDevice>,
+    sensors: Vec<SensorInfo>,
+    power: Vec<PowerInfo>,
+}
+
+// Keep the section bits in sync with WinSections in win_probe.c.
+priv fn windows_mask(plan: ProbePlan) -> u64 {
+    let opts = plan.sections
+    let mask = 0u64
+    if opts.show_sys { mask += 1 }
+    if opts.show_cpu { mask += 2 }
+    if opts.show_mem { mask += 4 }
+    if opts.show_disk { mask += 8 }
+    if opts.show_net { mask += 16 }
+    if opts.show_pci { mask += 32 }
+    if opts.show_usb { mask += 64 }
+    if opts.show_sensors { mask += 128 }
+    if opts.show_power { mask += 256 }
+    if plan.cpu_metrics { mask += 512 }
+    if plan.disk_rates { mask += 1024 }
+    if plan.net_metrics { mask += 2048 }
+    if plan.battery_metrics { mask += 4096 }
+    mask
+}
+
 @derive(std.Json)
 struct WindowsLive {
     uptime_secs: u64,
-    memory: MemInfo,
+    memory: Option<MemInfo>,
     network: Vec<NetInfo>,
     sensors: Vec<SensorInfo>,
     power: Vec<PowerInfo>,
 }
 
-priv fn windows_sample<T: std.Json>(live: bool) -> Option<T> needs { WinProbe } {
-    let cap: u64 = if live { 32768 } else { 131072 }
+priv fn windows_sample<T: std.Json>(live: bool, mask: u64) -> Option<T> needs { WinProbe } {
+    let cap: u64 = if mask == 4 { 512 } else if live { 8192 } else { 16384 }
     while cap <= 4194304 {
         let buf = Vec.filled<u8>(cap, 0u8)
         let needed = if live {
-            WinProbe.live_json(mut buf.items.slice_mut(0, cap))
+            WinProbe.live_json(mask, mut buf.items.slice_mut(0, cap))
         } else {
-            WinProbe.probe_json(mut buf.items.slice_mut(0, cap))
+            WinProbe.probe_json(mask, mut buf.items.slice_mut(0, cap))
         }
         if needed == 0 { break }
         if needed <= cap {
@@ -171,7 +208,11 @@ priv fn windows_dimms(mut report: HwReport) needs { WinProbe } {
 
 /// Apply a complete sample atomically. Static inventory is collected on explicit rescans.
 pub fn refresh_windows(mut report: HwReport) needs { WinProbe } {
-    apply_windows_sample(mut report, windows_sample<WindowsLive>(true))
+    refresh_windows_selected(mut report, windows_mask(full_plan()))
+}
+
+priv fn refresh_windows_selected(mut report: HwReport, mask: u64) needs { WinProbe } {
+    apply_windows_sample(mut report, windows_sample<WindowsLive>(true, mask))
 }
 
 priv fn apply_windows_sample(mut report: HwReport, move sample: Option<WindowsLive>) {
@@ -179,7 +220,7 @@ priv fn apply_windows_sample(mut report: HwReport, move sample: Option<WindowsLi
     let sensors: Vec<SensorInfo> = []
     if move sample is .Some(data) {
         report.system.uptime_secs = data.uptime_secs
-        report.memory = data.memory
+        if data.memory is .Some(memory) { report.memory = memory }
         report.network = data.network
         report.power = data.power
         sensors = data.sensors
@@ -192,12 +233,22 @@ priv fn apply_windows_sample(mut report: HwReport, move sample: Option<WindowsLi
 
 /// Decode a complete native Windows inventory, including PCI and USB metadata.
 pub fn probe_windows() -> HwReport needs { WinProbe } {
-    match windows_sample<HwReport>(false) {
-        .Some(r) => {
-            let report = enrich_pci_names(move r)
-            windows_dimms(mut report)
-            report
-        }
-        .None => empty_hw_report(),
-    }
+    probe_windows_selected(windows_mask(full_plan()), true)
+}
+
+priv fn probe_windows_selected(mask: u64, dimms: bool) -> HwReport needs { WinProbe } {
+    let .Some(data) = windows_sample<WindowsInventory>(false, mask) else { return empty_hw_report() }
+    let report = empty_hw_report()
+    if data.system is .Some(system) { report.system = system }
+    if data.cpu is .Some(cpu) { report.cpu = cpu }
+    if data.memory is .Some(memory) { report.memory = memory }
+    report.disks = data.disks
+    report.network = data.network
+    report.pci = data.pci
+    report.usb = data.usb
+    report.sensors = data.sensors
+    report.power = data.power
+    if dimms { windows_dimms(mut report) }
+    if report.pci.is_empty() { return move report }
+    enrich_pci_names(move report)
 }

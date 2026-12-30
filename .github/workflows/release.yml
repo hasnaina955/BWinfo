@@ -258,7 +258,7 @@ jobs:
             $source = Join-Path $irDir "native\p0000\$name.c"
             if (-not (Test-Path -LiteralPath $source)) { throw "Missing staged source: $source" }
             $nativeObject = Join-Path $objDir "native_$name.obj"
-            & cl.exe /nologo /O2 /MT /std:c17 /D_WIN32_WINNT=0x0A00 /c $source "/Fo$nativeObject"
+            & cl.exe /nologo /O2 /MT /std:c17 /utf-8 /D_WIN32_WINNT=0x0A00 /Isrc /c $source "/Fo$nativeObject"
             if ($LASTEXITCODE -ne 0) { throw "cl.exe failed on $name.c ($LASTEXITCODE)" }
           }
 
@@ -291,6 +291,8 @@ jobs:
           foreach ($rel in $uiSrcs) {
             $srcPath = Join-Path $uiRoot $rel
             if (-not (Test-Path -LiteralPath $srcPath)) { throw "Missing staged UI source: $srcPath" }
+            if ($rel -eq "win\d3d12_win.c") { $srcPath = "src/tools/windows-software.c" }
+            if ($rel -eq "win\shell_win.c") { $srcPath = "src/tools/windows-software-shell.c" }
             $objName = "native_ui_" + ($rel -replace '[\\/:]', '_') + ".obj"
             & clang.exe -c @uiFlags $srcPath -o (Join-Path $objDir $objName)
             if ($LASTEXITCODE -ne 0) { throw "clang failed on $rel ($LASTEXITCODE)" }
@@ -305,10 +307,17 @@ jobs:
           $winLibs = @(
             "kernel32.lib", "advapi32.lib", "iphlpapi.lib", "setupapi.lib", "psapi.lib", "pdh.lib",
             "d3d12.lib", "dxgi.lib", "dwrite.lib", "dwmapi.lib", "dcomp.lib", "imm32.lib", "shell32.lib",
-            "ole32.lib", "oleaut32.lib", "dxguid.lib", "user32.lib", "gdi32.lib",
+            "ole32.lib", "oleaut32.lib", "wbemuuid.lib", "comctl32.lib", "dxguid.lib", "user32.lib", "gdi32.lib",
             "synchronization.lib", "bcrypt.lib", "ws2_32.lib",
             "legacy_stdio_definitions.lib", "libcmt.lib", "libucrt.lib", "libvcruntime.lib"
           )
+          $sensorTest = Join-Path $objDir "sensor-test.exe"
+          & cl.exe /nologo /O2 /MT /std:c17 /utf-8 /D_WIN32_WINNT=0x0A00 src/tools/test-sensor-sources.c `
+            "/Fo$objDir\sensor-test.obj" "/Fe$sensorTest" /link @winLibs
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to compile native sensor tests' }
+          & $sensorTest
+          if ($LASTEXITCODE -ne 0) { throw 'Native sensor tests failed' }
+
           & lld-link.exe /NOLOGO /Brepro /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /STACK:16777216 /NODEFAULTLIB:msvcrt `
             /OPT:REF /OPT:SAFEICF /DEBUG:NONE `
             "/OUT:$outExe" "@$rsp" $resources @winLibs
@@ -374,7 +383,8 @@ jobs:
           Copy-Item "src\LICENSE" $zipStage
           Copy-Item "src\docs\redline\example.ndjson" $zipStage
           $toolsDir = New-Item -ItemType Directory -Path (Join-Path $zipStage "tools")
-          Copy-Item "src\tools\*.ps1","src\tools\compare.html" $toolsDir.FullName
+          Copy-Item "src\tools\*.ps1","src\tools\compare.html","src\tools\BWinfoSensors.cs" $toolsDir.FullName
+          Copy-Item "src\tools\Start BWinfo with sensors.cmd" $zipStage
           $docsDir = New-Item -ItemType Directory -Path (Join-Path $zipStage "docs")
           Copy-Item "src\docs\*.md","src\docs\dashboard.png" $docsDir.FullName
           Copy-Item (Join-Path $zipStage "bwinfo.exe") $distDir

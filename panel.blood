@@ -42,6 +42,7 @@ priv fn run_windows_panel(mut state: UiState, hidden: bool) -> u8 needs { WinPro
     let inventory = false
     let visible = !hidden
     let signal = true
+    let first_data = true
     let last = std.sys.Clock.now()
     loop {
         if state.starting && WinProbe.inventory_ready() != 0 {
@@ -49,12 +50,19 @@ priv fn run_windows_panel(mut state: UiState, hidden: bool) -> u8 needs { WinPro
             last = std.sys.Clock.now()
         }
         let summary = ui.engine.shell_bytes(if state.starting { "BWinfo   Reading hardware and sensors…" } else { panel_summary(state) })
-        let body = ui.engine.shell_bytes(if visible && !state.starting { panel_body(state, inventory) } else { "" })
+        let body = ui.engine.shell_bytes(if !visible { "" }
+            else if !state.starting { panel_body(state, inventory) }
+            else if has_core_inventory(state) { "${state.report.cpu.model}\r\n${early_summary(state.report)}\r\n\r\nScanning devices and sensors…" }
+            else { "" })
         let flags = if !state.auto_refresh { 8u64 } else { 0u64 }
         for i in 0u64..3u64 {
             if state.above[i] { flags += [1u64, 2u64, 4u64][i] }
         }
         WinProbe.panel_show(summary.view_of(), body.view_of(), flags)
+        if first_data && visible && has_core_inventory(state) {
+            WinProbe.signal_first()
+            first_data = false
+        }
         if signal && visible && inventory_populated(state) {
             WinProbe.signal_ready()
             signal = false

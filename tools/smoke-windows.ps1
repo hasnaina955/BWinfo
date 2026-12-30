@@ -6,6 +6,7 @@ modified. The only files written are temporary captures in a private subfolder.
 [CmdletBinding()]
 param(
     [string] $Exe = (Join-Path $PSScriptRoot '..' 'bwinfo.exe'),
+    [ValidateRange(0,300)] [int] $CadenceSamples = 0,
     [switch] $Panel
 )
 Set-StrictMode -Version Latest
@@ -57,6 +58,34 @@ try {
     $null = Invoke-BWinfoCheck @('--diff',$file)
     $csv = @(Invoke-BWinfoCheck @('--csv','--mem') | ConvertFrom-Csv)
     if ($csv.Count -lt 1) { throw 'No memory CSV rows.' }
+    if ($CadenceSamples) {
+        $count = $CadenceSamples + 1
+        $stream = Invoke-BWinfoCheck @('--ndjson','--watch','100','--count',"$count")
+        $frames = @($stream.Trim() -split '\r?\n')
+        if ($frames.Count -ne $count) { throw 'Missing NDJSON frames.' }
+        $intervals = [Collections.Generic.List[double]]::new()
+        $gaps = 0
+        $lastTime = $null
+        $expected = [int]$report.cpu.logical_threads
+        for ($i = 0; $i -lt $frames.Count; $i++) {
+            $frame = $frames[$i] | ConvertFrom-Json
+            $now = [DateTimeOffset]$frame.timestamp
+            if ($frame.sample -ne $i + 1) { throw 'Out-of-order sample.' }
+            if ($i) {
+                $intervals.Add(($now - $lastTime).TotalMilliseconds)
+                $cores = @($frame.report.sensors | Where-Object kind -eq 'cpu-core-load')
+                if ($cores.Count -ne $expected -or @($cores.name | Sort-Object -Unique).Count -ne $expected) {
+                    $gaps++
+                }
+            }
+            $lastTime = $now
+        }
+        $times = @($intervals | Sort-Object)
+        $p95 = $times[[math]::Ceiling($times.Count * 0.95) - 1]
+        $late = @($times | Where-Object { $_ -gt 150 }).Count
+        Write-Host "100 ms cadence across $CadenceSamples intervals. p95 $p95 ms. $late over 150 ms. $gaps incomplete core samples."
+        if ($gaps) { throw 'Missing or duplicated logical CPU readings after warm-up.' }
+    }
     [xml] $xml = Invoke-BWinfoCheck @('--xml')
     if (!$xml.DocumentElement) { throw 'XML document missing.' }
     if ((Invoke-BWinfoCheck @('--html')) -notmatch '<html') { throw 'HTML document missing.' }

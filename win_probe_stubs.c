@@ -7,13 +7,15 @@ uint64_t bwinfo_win_firmware(uint8_t *buf, size_t len) {
     return 0;
 }
 
-uint64_t bwinfo_win_live_json(uint8_t *buf, size_t len) {
+uint64_t bwinfo_win_live_json(uint64_t mask, uint8_t *buf, size_t len) {
+    (void)mask;
     (void)buf;
     (void)len;
     return 0;
 }
 
-uint64_t bwinfo_win_probe_json(uint8_t *buf, size_t len) {
+uint64_t bwinfo_win_probe_json(uint64_t mask, uint8_t *buf, size_t len) {
+    (void)mask;
     (void)buf;
     (void)len;
     return 0;
@@ -23,6 +25,8 @@ uint64_t bwinfo_win_enable_vt(void) {
     return 1;
 }
 
+void bwinfo_win_signal_first(void) {}
+void bwinfo_win_stop_sensors(void) {}
 void bwinfo_win_signal_ready(void) {}
 void bwinfo_win_attach_parent_console(void) {}
 uint64_t bwinfo_win_start_inventory(void) { return 0; }
