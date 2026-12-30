@@ -40,8 +40,9 @@ uint64_t bwinfo_win_inventory_ready(void) { return 1; }
 void bwinfo_win_close_inventory(void) {}
 
 uint64_t bwinfo_win_panel_open(uint64_t hidden) { (void)hidden; return 0; }
-void bwinfo_win_panel_show(const uint8_t *summary, size_t summary_len,
+void bwinfo_win_panel_show(const uint8_t *title, size_t title_len, const uint8_t *summary, size_t summary_len,
                             const uint8_t *body, size_t body_len, uint64_t flags) {
+    (void)title; (void)title_len;
     (void)summary; (void)summary_len; (void)body; (void)body_len; (void)flags;
 }
 uint64_t bwinfo_win_panel_poll(uint64_t timeout) { (void)timeout; return 1; }

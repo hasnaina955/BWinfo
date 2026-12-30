@@ -1,8 +1,8 @@
 # Independent Windows CPU and board sensors
 
-bwinfo can read these local sources without HWiNFO. It does not start the
-publishers, install drivers, change firmware settings or request elevation.
-Each reading depends on what the running publisher can measure and share.
+BWinfo can read these local sources without HWiNFO. Opening the dashboard
+or panel uses ordinary Windows permissions. Advanced sensors are optional.
+Readings depend on the hardware and the active publisher.
 
 | Source | What bwinfo reads | How to recognize it |
 | --- | --- | --- |
@@ -13,9 +13,40 @@ Each reading depends on what the running publisher can measure and share.
 
 ## Optional driver-backed measurements
 
-Use the signed [PawnIO driver](https://github.com/namazso/PawnIO.Setup/releases/tag/2.2.0)
-on a compatible Windows machine. Installation is a separate administrator action.
-Build the optional local publisher once in a **new** directory.
+### Portable Windows builds with the helper inside
+
+1. Open `bwinfo.exe` and select **Sensors**. The same controls appear in
+   the compact `--panel` window.
+2. If **Get PawnIO** appears, it opens the
+   [PawnIO driver release](https://github.com/namazso/PawnIO.Setup/releases/tag/2.2.0).
+   Install the signed driver separately if you want hardware access. BWinfo
+   never installs or starts a driver. Basic sensors work without PawnIO.
+3. Select **Start advanced sensors**. Windows asks for approval to run a
+   second copy of BWinfo as the sensor host. Approve with the same Windows
+   account. The dashboard keeps its original permissions. Canceling leaves
+   ordinary readings available.
+4. Check **Thermal**, **Power** or **Clocks & fans** for supported channels.
+   Use **Stop advanced sensors** or exit BWinfo to stop the reader.
+   Minimizing to the tray keeps monitoring active. Pausing the display
+   pauses sampling in that window, while the reader continues publishing.
+
+The release build includes the compiled helper and its libraries. No ZIP,
+PowerShell command or helper installation is needed. After approval, the
+sensor host unpacks those resources in a fresh administrator-only directory
+under Windows Temp. It starts the .NET Framework helper without a console
+and removes the temporary files on normal exit. If the reader stalls on
+shutdown, the host gives it eight seconds to close before ending its job.
+One window owns the reader. Other BWinfo windows in the same session can
+read its data but cannot stop it from their sensor controls.
+
+See [third-party notices and sources](sensor-notices.txt) or run
+`bwinfo.exe --sensor-notices | Out-String` in PowerShell.
+
+### Building from source and using v0.1.1
+
+The published v0.1.1 downloads predate bundling. For that ZIP or a standalone
+development publisher, build in a **new** directory and start it separately.
+Use the signed PawnIO driver for direct hardware access.
 
 ```powershell
 .\tools\build-sensors.ps1 -Destination .\provider
@@ -29,11 +60,17 @@ and keep its DLLs together. It enables CPU and motherboard monitoring only,
 with no hardware controls. Close its console with Ctrl+C when finished.
 For a bounded test, add `-ArgumentList '--seconds 120'` to Start-Process.
 Leave BWinfo itself unelevated in the same account and desktop session.
-The Windows ZIP includes the helper source and build script. After setup,
-double-click `Start BWinfo with sensors.cmd` in the extracted folder to
-start both programs. If building from source, copy the launcher from
-`tools` next to `bwinfo.exe` and the `provider` folder.
-The sensor console remains open until stopped even after BWinfo closes.
+The standalone publisher runs independently until stopped.
+
+For a bundled build run `./tools/build-sensors.ps1 -Destination ./bundle -Bundle`
+from Windows PowerShell in the checkout. This compiles the GUI helper and
+stages the runtime libraries from the verified archive. Compile `sensors.rc`
+from that directory and link the resulting resource alongside `bwinfo.res`.
+The Windows release workflow performs these steps and checks the embedded
+resources against the originals. For a locally rebuilt library, replace the
+corresponding staged DLL before compiling the resources, then relink.
+
+## Data sharing
 
 The helper publishes once per second, using a session-local mapping with
 read access for the current user. Each snapshot contains up to 256 typed
@@ -93,4 +130,6 @@ if ($LASTEXITCODE -eq 0) { & "$env:TEMP\test-sensor-sources.exe" }
 
 These tests use an unnamed mapping and synthetic WMI rows. They cover
 conversion, invalid readings, source attribution, JSON escaping and cache
-expiry. A compatible running publisher is needed to verify real channels.
+expiry. A child copy of the test executable simulates a stalled reader
+after the parent exits. The shutdown test takes about eight seconds.
+A compatible running publisher is needed to verify real channels.

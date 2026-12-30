@@ -270,6 +270,17 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "rc.exe failed ($LASTEXITCODE)" }
           } finally { Pop-Location }
 
+          # Package the pinned .NET helper as GUI resources, never as a
+          # user-supplied executable or a first-launch download.
+          $bundle = Join-Path $objDir "sensors"
+          & .\src\tools\build-sensors.ps1 -Bundle -Destination $bundle
+          $sensorResources = Join-Path $objDir "sensors.res"
+          Push-Location $bundle
+          try {
+            & rc.exe /nologo /fo $sensorResources sensors.rc
+            if ($LASTEXITCODE) { throw "Sensor resource compilation failed" }
+          } finally { Pop-Location }
+
           # Compile staged pkg/ui Windows D3D12/DirectWrite/DirectComposition/UIA C sources
           $uiRoot = Join-Path $irDir "native\p0001"
           $uiSrcs = @(
@@ -318,9 +329,9 @@ jobs:
           & $sensorTest
           if ($LASTEXITCODE -ne 0) { throw 'Native sensor tests failed' }
 
-          & lld-link.exe /NOLOGO /Brepro /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /STACK:16777216 /NODEFAULTLIB:msvcrt `
+          & lld-link.exe /NOLOGO /Brepro /DEPENDENTLOADFLAG:0x800 /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /STACK:16777216 /NODEFAULTLIB:msvcrt `
             /OPT:REF /OPT:SAFEICF /DEBUG:NONE `
-            "/OUT:$outExe" "@$rsp" $resources @winLibs
+            "/OUT:$outExe" "@$rsp" $resources $sensorResources @winLibs
           if ($LASTEXITCODE -ne 0) { throw "lld-link failed ($LASTEXITCODE)" }
 
           # Verify PE32+ x64 image and no separate compiler runtimes
@@ -354,6 +365,7 @@ jobs:
           # PowerShell launches a GUI program asynchronously at the end of a
           # pipeline. Test both redirected child pipes and a real shell pipeline.
           & .\src\tools\smoke-windows.ps1 -Exe $exe -Panel
+          & .\src\tools\test-sensor-bundle.ps1 -Exe $exe -BundleDirectory (Join-Path $env:RUNNER_TEMP "bwinfo-win-obj\sensors")
           $version = (& $exe --version | Out-String).Trim()
           if ($LASTEXITCODE -ne 0 -or $version -ne "bwinfo $env:VER") { throw "Unexpected app version ($LASTEXITCODE): $version" }
           $sysText = & $exe --cli --sys --no-color | Out-String
@@ -384,9 +396,9 @@ jobs:
           Copy-Item "src\docs\redline\example.ndjson" $zipStage
           $toolsDir = New-Item -ItemType Directory -Path (Join-Path $zipStage "tools")
           Copy-Item "src\tools\*.ps1","src\tools\compare.html","src\tools\BWinfoSensors.cs" $toolsDir.FullName
-          Copy-Item "src\tools\Start BWinfo with sensors.cmd" $zipStage
+          Copy-Item "src\tools\sensor-files.inc" $toolsDir.FullName
           $docsDir = New-Item -ItemType Directory -Path (Join-Path $zipStage "docs")
-          Copy-Item "src\docs\*.md","src\docs\dashboard.png" $docsDir.FullName
+          Copy-Item "src\docs\*.md","src\docs\dashboard.png","src\docs\sensor-notices.txt" $docsDir.FullName
           Copy-Item (Join-Path $zipStage "bwinfo.exe") $distDir
           $zipPath = Join-Path $distDir "$pkgName.zip"
           Compress-Archive -Path $zipStage -DestinationPath $zipPath -Force

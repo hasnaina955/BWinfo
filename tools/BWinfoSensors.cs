@@ -123,6 +123,8 @@ internal static class BWinfoSensors
                 MemoryMappedFileOptions.None, security, HandleInheritability.None))
             using (var view = map.CreateViewAccessor())
             {
+                // Reserved v1 field. Zero identifies a standalone publisher.
+                view.Write(20, parent == null ? 0 : parent.Id);
                 var computer = new Computer { IsCpuEnabled = true, IsMotherboardEnabled = true };
                 int version = 0;
                 try

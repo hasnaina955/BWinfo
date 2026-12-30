@@ -6,7 +6,7 @@ pub extern service WinProbe {
     fn sensor_notices() -> u64 = "bwinfo_win_sensor_notices"
     fn panel_helper(button: [u8], status: [u8]) = "bwinfo_win_panel_helper"
     fn panel_open(hidden: u64) -> u64 = "bwinfo_win_panel_open"
-    fn panel_show(summary: [u8], body: [u8], flags: u64) = "bwinfo_win_panel_show"
+    fn panel_show(title: [u8], summary: [u8], body: [u8], flags: u64) = "bwinfo_win_panel_show"
     fn panel_poll(timeout: u64) -> u64 = "bwinfo_win_panel_poll"
     fn panel_close() = "bwinfo_win_panel_close"
     fn probe_json(mask: u64, mut buf: [u8]) -> u64 = "bwinfo_win_probe_json"

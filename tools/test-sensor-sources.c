@@ -148,7 +148,35 @@ static void test_provider(void) {
     free(rows.data);
 }
 
-int main(void) {
+// Exercise the job and shutdown path without UAC, a driver, or any
+// connection to a live sensor process. The only child is this test binary.
+static void test_provider_lifetime(void) {
+    wchar_t app[32768], cmd[32800];
+    DWORD n = GetModuleFileNameW(NULL, app, ARRAYSIZE(app));
+    assert(n && n < ARRAYSIZE(app));
+    assert(provider_owner(GetCurrentProcess()));
+    assert(bwinfo_win_provider_host(0) != 0);
+    assert(bwinfo_win_provider_host(GetCurrentProcessId()) != 0);
+    assert(bwinfo_win_helper(0) == PROVIDER_ABSENT);
+    HANDLE stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    HANDLE parent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    assert(stop && parent);
+    assert(SUCCEEDED(StringCchPrintfW(cmd, ARRAYSIZE(cmd), L"\"%s\" --test-return", app)));
+    assert(provider_run(parent, stop, app, cmd, NULL) == 17);
+    assert(SetEvent(parent));
+    assert(SUCCEEDED(StringCchPrintfW(cmd, ARRAYSIZE(cmd), L"\"%s\" --test-stall", app)));
+    ULONGLONG started = GetTickCount64();
+    assert(provider_run(parent, stop, app, cmd, NULL) == 1);
+    ULONGLONG elapsed = GetTickCount64() - started;
+    assert(elapsed >= 7500 && elapsed < 20000);
+    CloseHandle(stop);
+    CloseHandle(parent);
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--test-return")) return 17;
+    if (argc == 2 && !strcmp(argv[1], "--test-stall")) { Sleep(30000); return 18; }
+    test_provider_lifetime();
     test_provider();
     test_core_delta();
     test_core_temp();

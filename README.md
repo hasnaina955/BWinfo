@@ -145,7 +145,7 @@ The recording is held in memory as text, with one report decoded at a time. Limi
 
 **Windows** uses Win32, CPUID, DXGI, and performance counters. It can read processor activity, disk and network throughput, memory, display modes, SMBIOS DIMMs, PCI and USB devices, storage, power, and ACPI thermal zones. Compatible NVMe drives expose SMART health, spare capacity, warning flags, temperatures and lifetime counters. Drive queries are cached for 30 seconds and detailed battery readings for 15 seconds between rescans. The probe also reports CPU cache topology, hybrid core classes, battery wear and per-adapter VRAM when available. AMD ADL, NVIDIA NVML, and HWiNFO64 shared memory provide additional readings when available.
 
-For CPU die and board temperatures, fans and power without HWiNFO, see [independent Windows sensors](docs/sensor-sources.md). The optional BWinfoSensors helper requires its own administrator approval. For repeatable timing and resource tests, see [Windows workloads](docs/workload-windows.md).
+In Windows builds from this branch, open **Sensors → Start advanced sensors** for CPU die and board temperatures, fans and power on supported hardware. The Windows release build embeds the helper in the EXE. Only the helper needs administrator approval. The [PawnIO driver and v0.1.1 setup](docs/sensor-sources.md) are separate. For repeatable timing and resource tests, see [Windows workloads](docs/workload-windows.md).
 
 Readings depend on drivers, permissions, and virtualization. A VM or WSL guest may see only a subset of host devices. Periodic refreshes reuse static hardware inventory. Rescan after connecting a new device.
 
@@ -212,6 +212,8 @@ blood lint bwinfo
 
 The script emits Windows MSVC-targeted LLVM IR, compiles the Blood UI host, application bridge and resources, and links a PE32+ Windows GUI application with a console-aware CLI. Windows charging, storage and GPU capabilities depend on driver support. Override `LLVM_BIN`, `MINGW_SYSROOT` and `MINGW_GCC_LIB` for locally extracted toolchains. The output is unsigned. From an extracted Windows ZIP, use `pwsh -NoProfile -File .\tools\smoke-windows.ps1 -Panel` to check the CLI and sensor panel. Omit `-Panel` for CLI-only checks.
 
+To include the provider when cross-building, first [prepare the Windows sensor bundle](docs/sensor-sources.md#building-from-source-and-using-v011). Set `BWINFO_SENSOR_DIR` to the absolute Linux path of that directory. Use `LLVM_BIN=/usr/lib/llvm-21/bin` with LLVM 21 or newer for the MinGW linker's `--dependent-load-flag` option. Without the sensor directory, the cross-build provides basic sensors and reads any existing publishers.
+
 ### Running the release checks
 
 Pushing a `release/**` branch runs the Linux build, the Blood test suite and the Windows build and smoke tests without publishing. The Release workflow also accepts a manual run with the tag left blank. Publishing requires a pushed version tag matching `package.blood` or a manual run with an existing tag. The release contains the Linux tarball, Windows ZIP, standalone Windows EXE and SHA-256 checksums.
@@ -235,4 +237,4 @@ For a code change, run the Blood checks above and include a small test or a sani
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). The optional Windows sensor libraries retain their [own licenses and notices](docs/sensor-notices.txt).

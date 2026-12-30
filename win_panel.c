@@ -81,10 +81,21 @@ static LRESULT draw_table(NMCUSTOMDRAW *draw) {
     return CDRF_DODEFAULT;
 }
 
+// Header notifications go to the list control, not the top-level window.
+static LRESULT CALLBACK table_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp,
+                                  UINT_PTR id, DWORD_PTR ref) {
+    (void)ref;
+    if (msg == WM_NOTIFY && ((NMHDR *)lp)->code == NM_CUSTOMDRAW &&
+        ((NMHDR *)lp)->hwndFrom == ListView_GetHeader(h))
+        return draw_table((NMCUSTOMDRAW *)lp);
+    if (msg == WM_NCDESTROY) RemoveWindowSubclass(h, table_proc, id);
+    return DefSubclassProc(h, msg, wp, lp);
+}
+
 static void restore_panel(void) {
     ShowWindow(panel.window, SW_RESTORE);
     SetForegroundWindow(panel.window);
-    panel.action = 9; // refresh the text even if sampling is paused
+    panel.action = SHOW_PANEL;
 }
 
 static void add_icon(void) {
@@ -96,7 +107,7 @@ static void add_icon(void) {
 static void tray_menu(void) {
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
-    AppendMenuW(menu, MF_STRING, 9, L"Show BWinfo");
+    AppendMenuW(menu, MF_STRING, SHOW_PANEL, L"Show BWinfo");
     AppendMenuW(menu, MF_STRING, PAUSE, panel.paused ? L"Resume" : L"Pause");
     AppendMenuW(menu, MF_STRING, RESCAN, L"Rescan devices");
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
@@ -105,7 +116,7 @@ static void tray_menu(void) {
     GetCursorPos(&p);
     SetForegroundWindow(panel.window);
     UINT action = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, panel.window, NULL);
-    if (action == 9) restore_panel();
+    if (action == SHOW_PANEL) restore_panel();
     else if (action) panel.action = (int)action;
     DestroyMenu(menu);
     PostMessageW(panel.window, WM_NULL, 0, 0);
@@ -209,6 +220,7 @@ uint64_t bwinfo_win_panel_open(uint64_t hidden) {
     panel.table = CreateWindowExW(0,WC_LISTVIEWW,L"Sensors",WS_CHILD|WS_TABSTOP|LVS_REPORT|LVS_SHOWSELALWAYS|LVS_NOSORTHEADER,
         0,0,0,0,panel.window,NULL,h,NULL);
     if (!panel.text || !panel.header || !panel.table || !panel.status || !panel.buttons[HELPER]) goto fail;
+    SetWindowSubclass(panel.table, table_proc, 1, 0);
     SendMessageW(panel.text, EM_SETLIMITTEXT, 16*1024*1024, 0);
     SendMessageW(panel.status, WM_SETFONT, (WPARAM)panel.ui_font, FALSE);
     SendMessageW(panel.buttons[HELPER], WM_SETFONT, (WPARAM)panel.ui_font, FALSE);
@@ -309,8 +321,9 @@ static void update_table(void) {
     free(data);
 }
 
-void bwinfo_win_panel_show(const uint8_t *summary, size_t summary_len,
+void bwinfo_win_panel_show(const uint8_t *title, size_t title_len, const uint8_t *summary, size_t summary_len,
                             const uint8_t *body, size_t body_len, uint64_t flags) {
+    if (title_len) set_utf8(panel.window, title, title_len);
     panel.paused = (flags & 8) != 0;
     SetWindowTextW(panel.buttons[PAUSE], panel.paused ? L"Resume" : L"Pause");
     set_utf8(panel.header,summary,summary_len);

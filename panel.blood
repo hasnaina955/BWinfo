@@ -50,6 +50,7 @@ priv fn run_windows_panel(mut state: UiState, hidden: bool) -> u8 needs { WinPro
     let visible = !hidden
     let signal = true
     let first_data = true
+    let last_interval = 0u64
     let last = std.sys.Clock.now()
     loop {
         let status = WinProbe.helper(state.provider_action)
@@ -74,7 +75,11 @@ priv fn run_windows_panel(mut state: UiState, hidden: bool) -> u8 needs { WinPro
         for i in 0u64..3u64 {
             if state.above[i] { flags += [1u64, 2u64, 4u64][i] }
         }
-        WinProbe.panel_show(summary.view_of(), body.view_of(), flags)
+        let title = ui.engine.shell_bytes(if !state.starting && state.interval_ms != last_interval {
+            "BWinfo  /  Sensor panel    ·    ${state.report.cpu.model}    ·    ${interval_label(state.interval_ms)}"
+        } else { "" })
+        if !state.starting { last_interval = state.interval_ms }
+        WinProbe.panel_show(title.view_of(), summary.view_of(), body.view_of(), flags)
         if first_data && visible && has_core_inventory(state) {
             WinProbe.signal_first()
             first_data = false

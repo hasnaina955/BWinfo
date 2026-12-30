@@ -45,10 +45,19 @@ clang "${win[@]}" -Wno-cpp -Wno-cast-function-type-mismatch -ffunction-sections 
 clang "${win[@]}" -ffunction-sections -Os -c "$project/win_panel.c" -o "$objdir/panel.obj"
 clang "${win[@]}" -c "$project/tools/mingw-runtime.s" -o "$objdir/runtime.obj"
 (cd "$project/assets" && x86_64-w64-mingw32-windres --preprocessor=cat -i bwinfo.rc -O coff -o "$objdir/assets.obj")
+sensor_ld=()
+if [[ -n ${BWINFO_SENSOR_DIR:-} ]]; then
+    # The bundle can relaunch the host elevated. Restrict static imports
+    # before any application code runs (requires a recent MinGW LLD).
+    sensor_ld+=(-Wl,--dependent-load-flag=0x800)
+    (cd "$BWINFO_SENSOR_DIR" && x86_64-w64-mingw32-windres --preprocessor=cat -i sensors.rc -O coff -o "$objdir/sensors.obj")
+else
+    echo "Building without the optional provider. Set BWINFO_SENSOR_DIR to the build-sensors.ps1 -Bundle output to embed it." >&2
+fi
 # Resolve DwmFlush from dwmapi before the legacy dcomp import library.
 clang "${win[@]}" -fuse-ld=lld -mwindows -Wl,-e,mainCRTStartup -L"$gcc_lib" -Wl,--stack,16777216 \
     -Wl,--gc-sections,--no-insert-timestamp,--dynamicbase,--nxcompat,--high-entropy-va \
-    -s -static -o "$tmp/bwinfo.exe" "$objdir"/*.obj "$tmp"/blood-obj/*.obj \
+    -s -static "${sensor_ld[@]}" -o "$tmp/bwinfo.exe" "$objdir"/*.obj "$tmp"/blood-obj/*.obj \
     -ladvapi32 -liphlpapi -lsetupapi -lpsapi -lpdh -ld3d12 -ldxgi -ldwrite -ldwmapi -ldcomp \
     -limm32 -lole32 -loleaut32 -lwbemuuid -ldxguid -luser32 -lgdi32 -lsynchronization -lbcrypt -lws2_32 \
     -luuid -lntdll -lshell32 -lcomctl32 -lwinmm -luserenv -lversion -lrpcrt4 -lshlwapi \

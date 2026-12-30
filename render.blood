@@ -427,17 +427,29 @@ priv fn render_full(report: HwReport, opts: RenderOptions) -> str {
         let name_w = 6u64
         let value_w = 7u64
         let type_w = 4u64
+        let details = 0u64
         for s in report.sensors {
-            name_w = std.num.max(name_w, std.num.min(40u64, sensor_width(or_unknown(s.label))))
-            value_w = std.num.max(value_w, std.num.min(20u64, sensor_width(or_unknown(s.value))))
-            type_w = std.num.max(type_w, std.num.min(20u64, sensor_width(s.kind)))
+            if s.kind.ends_with("-info") { details += 1; continue }
+            name_w = std.num.max(name_w, std.num.min(54u64, sensor_width(or_unknown(s.label))))
+            value_w = std.num.max(value_w, std.num.min(32u64, sensor_width(or_unknown(s.value))))
+            type_w = std.num.max(type_w, std.num.min(32u64, sensor_width(s.kind)))
         }
-        b.push_str("  ${sensor_column("Sensor", name_w)}  ${sensor_column("Current", value_w)}  ${sensor_column("Type", type_w)}  Source\n")
+        if details < report.sensors.len() {
+            b.push_str("  ${sensor_column("Sensor", name_w)}  ${sensor_column("Current", value_w)}  ${sensor_column("Type", type_w)}  Source\n")
+        }
         for s in report.sensors {
+            if s.kind.ends_with("-info") { continue }
             let label = sensor_column(or_unknown(s.label), name_w)
             let reading = sensor_column(or_unknown(s.value), value_w)
             let kind = sensor_column(s.kind, type_w)
             b.push_str("  ${c_key(opts, label)}  $reading  $kind  ${s.name}\n")
+        }
+        if details > 0 {
+            b.push_str("\n  Hardware details\n")
+            for s in report.sensors {
+                if !s.kind.ends_with("-info") { continue }
+                b.push_str("  ${c_key(opts, or_unknown(s.label))}  ${or_unknown(s.value)}\n    ${s.kind}  ${s.name}\n")
+            }
         }
         b.push_str("\n")
     }
