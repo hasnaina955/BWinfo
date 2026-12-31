@@ -11,16 +11,16 @@
 
 **[Download bwinfo.exe](https://github.com/hasnaina955/BWinfo/releases/latest/download/bwinfo.exe)** · [Watch Redline · 28 seconds](https://github.com/hasnaina955/BWinfo/raw/refs/heads/main/docs/redline/Redline.mp4) · [Windows benchmarks](docs/benchmarks/windows-2026-12-30/README.md) · [Hardware coverage](docs/coverage.md) · [CLI](#cli) · [Build from source](#building--testing)
 
-## Get BWinfo 0.2.0
+## Get BWinfo 0.3.0
 
 | Download | Best for |
 | --- | --- |
-| [Windows x64 EXE](https://github.com/hasnaina955/BWinfo/releases/download/v0.2.0/bwinfo.exe) | Open the dashboard directly. Includes the optional sensor helper and C runtime. |
-| [Windows x64 ZIP](https://github.com/hasnaina955/BWinfo/releases/download/v0.2.0/bwinfo-0.2.0-windows-x86_64.zip) | Includes the same EXE, a sample recording, diagnostics and the [controls guide](docs/controls.md). |
-| [Linux x86-64 desktop](https://github.com/hasnaina955/BWinfo/releases/download/v0.2.0/bwinfo-0.2.0-linux-desktop-x86_64.tar.gz) | Extract and run `./bwinfo --ui`. Includes the CLI and the Vulkan renderer. Requires a Vulkan driver and desktop libraries. |
-| [Linux x86-64 CLI](https://github.com/hasnaina955/BWinfo/releases/download/v0.2.0/bwinfo-0.2.0-linux-x86_64.tar.gz) | Take inventory and log sensors from the terminal. |
+| [Windows x64 EXE](https://github.com/hasnaina955/BWinfo/releases/download/v0.3.0/bwinfo.exe) | Open the dashboard directly. Includes the optional sensor helper and C runtime. |
+| [Windows x64 ZIP](https://github.com/hasnaina955/BWinfo/releases/download/v0.3.0/bwinfo-0.3.0-windows-x86_64.zip) | Includes the same EXE, a sample recording, diagnostics and the [controls guide](docs/controls.md). |
+| [Linux x86-64 desktop](https://github.com/hasnaina955/BWinfo/releases/download/v0.3.0/bwinfo-0.3.0-linux-desktop-x86_64.tar.gz) | Extract and run `./bwinfo --ui`. Includes the CLI and the Vulkan renderer. Requires a Vulkan driver and desktop libraries. |
+| [Linux x86-64 CLI](https://github.com/hasnaina955/BWinfo/releases/download/v0.3.0/bwinfo-0.3.0-linux-x86_64.tar.gz) | Take inventory and log sensors from the terminal. |
 
-The Windows build is **unsigned** and targets Windows 10 or 11 on an x86-64-v3 CPU (including AVX2). Check `Get-FileHash .\bwinfo.exe -Algorithm SHA256` against the [release checksums](https://github.com/hasnaina955/BWinfo/releases/download/v0.2.0/SHA256SUMS.txt) before opening it.
+The Windows build is **unsigned** and targets Windows 10 or 11 on an x86-64-v3 CPU (including AVX2). Check `Get-FileHash .\bwinfo.exe -Algorithm SHA256` against the [release checksums](https://github.com/hasnaina955/BWinfo/releases/download/v0.3.0/SHA256SUMS.txt) before opening it.
 
 ## Replay a temperature spike
 
@@ -104,7 +104,7 @@ CLI tab numbers run from 0 to 7 in the order shown above. Screenshots use an off
 
 ## Hardware diagnostics
 
-In the development build, press **8** or run `bwinfo --ui --tab 7`. **Findings** includes historical observations. **Issues** shows warnings and critical conditions. **Coverage** and **Gaps** identify the channels available in the current sample. Open **Sensors → Health** for the underlying readings.
+Press **8** or run `bwinfo --ui --tab 7`. **Findings** includes historical observations. **Issues** shows warnings and critical conditions. **Coverage** and **Gaps** identify the channels available in the current sample. Open **Sensors → Health** for the underlying readings.
 
 ```sh
 bwinfo --diagnose
@@ -113,7 +113,7 @@ bwinfo --diagnose --json
 bwinfo --diagnose --ndjson --watch 1000 --count 60 > health.ndjson
 ```
 
-Read the [diagnostics guide](docs/diagnostics.md) for thresholds, optional hardware sources, event history and sampling limits. The v0.2.0 release predates these controls.
+Read the [diagnostics guide](docs/diagnostics.md) for thresholds, optional hardware sources, event history and sampling limits. See the [Windows sensor coverage measurements](docs/benchmarks/sensor-coverage/README.md) for a comparison with the previous release.
 
 ## Power and electricity use
 

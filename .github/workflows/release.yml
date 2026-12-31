@@ -128,11 +128,13 @@ jobs:
           test "$("${bin}" --version)" = "bwinfo ${VER}"
           "${bin}" --help | head -n 5
           "${bin}" --json | jq -e '.system.hostname != null and .cpu != null and .memory != null' >/dev/null
+          "${bin}" --diagnose --json | jq -e '.diagnostics.coverage | type == "array" and length > 0' >/dev/null
           pkg_name="bwinfo-${VER}-linux-x86_64"
           stage="${RUNNER_TEMP}/linux-stage/${pkg_name}"
           dist="${RUNNER_TEMP}/linux-dist"
-          mkdir -p "${stage}" "${dist}"
+          mkdir -p "${stage}/docs" "${dist}"
           cp "${bin}" src/README.md src/LICENSE "${stage}/"
+          cp src/docs/diagnostics.md src/docs/sensor-sources.md "${stage}/docs/"
           tar -czf "${dist}/${pkg_name}.tar.gz" -C "${RUNNER_TEMP}/linux-stage" "${pkg_name}"
           ls -lh "${dist}/${pkg_name}.tar.gz"
 
