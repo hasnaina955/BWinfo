@@ -272,6 +272,78 @@ static void test_provider(void) {
     frame.magic--;
     assert(emit_sensor_frame(&rows, &first, &frame, 11000));
     assert(strstr(rows.data, "68.5 °C") && !strstr(rows.data, "},{"));
+    assert(strstr(rows.data, "lhm/amdcpu/0/temperature/0") && strstr(rows.data, "LHM CPU Tctl/Tdie"));
+    free(rows.data);
+}
+
+static void test_advanced_channels(void) {
+    SensorFrame frame = {2, 0x31535742, 11000};
+    const SensorRecord examples[] = {
+        { 0, "Fan", "/lpc/nct/0/fan/0", "Stopped fan" },
+        { 0, "Flow", "/lpc/ec/flow/0", "Water Flow" },
+        { 0, "Power", "/amdcpu/0/power/3", "Core #1" },
+        { 0, "Current", "/lpc/ec/current/1", "Rail" },
+        { 0, "Clock", "/amdcpu/0/clock/1", "Core #1 (Effective)" },
+        { 3825.5f, "Clock", "/intelcpu/0/clock/1", "Core #1" },
+        { 100, "Clock", "/motherboard/clock/0", "Bus" },
+        { 38.25f, "Factor", "/amdcpu/0/factor/1", "Core #1" },
+        { 44.5f, "Temperature", "/memory/dimm/2/temperature/0", "DIMM #2" },
+        { 39, "Temperature", "/ata/2/temperature/0", "Disk 2 Temperature" },
+        { 0, "Life", "/ata/2/life/0", "Disk 2 Life remaining" },
+        { 0, "SmartRaw", "/ata/2/smart/197", "Disk 2 SMART 197 Pending sectors" },
+        { 16777216, "SmartRaw", "/ata/2/smart/12", "Disk 2 SMART 12 Power cycles" },
+        { 800, "Fan", "/lpc/nct/0/fan/0", "Duplicate" },
+        { 100, "Life", "/ata/2/life/0", "Duplicate" }
+    };
+    memcpy(frame.rows, examples, sizeof(examples));
+    frame.count = ARRAYSIZE(examples);
+    int first = 1;
+    StrBuf rows = {0};
+    assert(emit_sensor_frame(&rows, &first, &frame, 14000));
+    assert(strstr(rows.data, "0 RPM") && strstr(rows.data, "0.0 L/h"));
+    assert(strstr(rows.data, "0.0 W") && strstr(rows.data, "0.000 A"));
+    assert(strstr(rows.data, "0.0 MHz") && strstr(rows.data, "3825.5 MHz"));
+    assert(strstr(rows.data, "cpu-clock") && strstr(rows.data, "board-clock"));
+    assert(strstr(rows.data, "cpu-multiplier") && strstr(rows.data, "38.25 x"));
+    assert(strstr(rows.data, "memory-temp") && strstr(rows.data, "44.5 °C"));
+    assert(strstr(rows.data, "disk-temp") && strstr(rows.data, "39.0 °C"));
+    assert(strstr(rows.data, "disk-life") && strstr(rows.data, "0 %"));
+    assert(strstr(rows.data, "disk-smart") && strstr(rows.data, "lhm/ata/2/smart/197"));
+    assert(strstr(rows.data, "0 raw") && strstr(rows.data, "16777216 raw"));
+    assert(!strstr(rows.data, "Duplicate"));
+    free(rows.data);
+
+    const SensorRecord invalid[] = {
+        { 20001, "Clock", "/amdcpu/0/clock/0", "High" },
+        { NAN, "Clock", "/amdcpu/0/clock/1", "Not finite" },
+        { INFINITY, "Flow", "/lpc/ec/flow/1", "Not finite" },
+        { 38, "Factor", "/intelcpu/0/factor/1", "Not a Zen multiplier" },
+        { 70, "Load", "/amdcpu/0/load/1", "Load" },
+        { 70, "Clock", "/gpu/0/clock/0", "GPU" },
+        { 99, "Temperature", "/memory/dimm/2/temperature/4", "Critical limit" },
+        { 70, "Temperature", "/memory/dimm/2/temperature/00", "Ambiguous" },
+        { 12, "Power", "/amdcpu/0/voltage/1", "Mismatched" },
+        { 12, "Power", "/amdcpu/-1/power/1", "Bad socket" },
+        { 12, "Power", "/amdcpu/0/extra/power/1", "Bad path" },
+        { -1, "Fan", "/lpc/ec/fan/1", "Negative" },
+        { 61, "Voltage", "/lpc/ec/voltage/1", "High" },
+        { 0, "Temperature", "/amdcpu/0/temperature/0", "Invalid die" },
+        { 77, "Temperature", "/nvme/0/temperature/0", "Duplicate NVMe" },
+        { 101, "Life", "/ata/2/life/0", "High" },
+        { 0, "Life", "/ata//life/0", "Missing index" },
+        { 0, "SmartRaw", "/ata/1/smart/255", "Reserved" },
+        { 1.5f, "SmartRaw", "/ata/2/smart/5", "Fraction" },
+        { 16777218, "SmartRaw", "/ata/2/smart/12", "Lossy range" },
+        { 0, "SmartRaw", "/ata/2/smart/5/0", "Trailing fields" }
+    };
+    memcpy(frame.rows, invalid, sizeof(invalid));
+    frame.count = ARRAYSIZE(invalid);
+    rows = (StrBuf){0};
+    first = 1;
+    assert(!emit_sensor_frame(&rows, &first, &frame, 11000) && !rows.len && first);
+    frame.rows[frame.count++] = (SensorRecord){42, "SmartRaw", "/ata/2/smart/5", "Valid after invalid"};
+    assert(emit_sensor_frame(&rows, &first, &frame, 11000));
+    assert(strstr(rows.data, "42 raw") && !strstr(rows.data, "},{"));
     free(rows.data);
 }
 
@@ -309,6 +381,7 @@ int main(int argc, char **argv) {
     test_gpu_cache();
     test_provider_lifetime();
     test_provider();
+    test_advanced_channels();
     test_core_delta();
     test_core_temp();
     test_monitor();

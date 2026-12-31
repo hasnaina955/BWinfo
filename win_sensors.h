@@ -50,37 +50,103 @@ static const MonitorSource monitor_sources[] = {
     {L"OpenHardwareMonitor.exe", L"ROOT\\OpenHardwareMonitor", "ohm", "OHM"}
 };
 
-// Use the hardware ID, never a user-editable channel name, to assign provenance.
-static void emit_monitor_data(StrBuf *sb, int *first, const MonitorSource *source,
-                              const char *id, const char *type, const char *channel, double reading) {
+// Require a canonical decimal slot and channel index from the local publisher.
+static const char *monitor_index(const char *p, unsigned *index) {
+    if (*p < '0' || *p > '9' || (*p == '0' && p[1] >= '0' && p[1] <= '9')) return NULL;
+    unsigned value = 0;
+    do {
+        value = 10 * value + (unsigned)(*p++ - '0');
+        if (value > 65535) return NULL;
+    } while (*p >= '0' && *p <= '9');
+    *index = value;
+    return p;
+}
+
+static int monitor_path(const char *id, const char *segment, unsigned *index) {
+    const char *path = strstr(id, segment);
+    if (!path) return 0;
+    const char *end = monitor_index(path + strlen(segment), index);
+    return end && !*end;
+}
+
+// Only nullable helper readings can distinguish a real zero from missing WMI data.
+static void emit_monitor_sample(StrBuf *sb, int *first, const MonitorSource *source,
+                                const char *id, const char *type, const char *channel, double reading,
+                                int local) {
     int cpu = !strncmp(id, "/amdcpu/", 8) || !strncmp(id, "/intelcpu/", 10) ||
               !strncmp(id, "/genericcpu/", 12);
-    if (!cpu && strncmp(id, "/lpc/", 5) && strncmp(id, "/motherboard/", 13) &&
-        strncmp(id, "/mainboard/", 11)) return;
-    // Both WMI adapters can publish a missing Sensor.Value as zero.
-    if (!(reading > 0 && reading <= 100000) || !*channel) return;
-    const char *kind, *format;
-    if (!strcmp(type, "Temperature") && reading <= 200) {
+    int board = !strncmp(id, "/lpc/", 5) || !strncmp(id, "/motherboard/", 13) ||
+                !strncmp(id, "/mainboard/", 11);
+    int dimm = local && !strncmp(id, "/memory/dimm/", 13);
+    int ata = local && !strncmp(id, "/ata/", 5);
+    if (!(reading >= 0 && reading <= 16777216) || (!local && !reading) || !*channel) return;
+    const char *kind, *format, *device = cpu ? "CPU" : "Board";
+    unsigned index = 0;
+    if (local && cpu) {
+        const char *slot = strchr(id + 1, '/') + 1;
+        const char *path = monitor_index(slot, &index);
+        if (!path || *path != '/' || !path[1] || strchr(path + 1, '/') != strrchr(path, '/')) return;
+    }
+    if (ata || dimm) {
+        const char *path = monitor_index(id + (ata ? 5 : 13), &index);
+        if (!path) return;
+        device = ata ? "ATA" : "Memory";
+        if (!strcmp(path, "/temperature/0") && !strcmp(type, "Temperature") &&
+            reading <= 125 && (ata || reading > 0)) {
+            kind = ata ? "disk-temp" : "memory-temp";
+            format = "%.1f °C";
+        } else if (ata && !strcmp(path, "/life/0") && !strcmp(type, "Life") &&
+                   reading <= 100 && reading == (unsigned)reading) {
+            kind = "disk-life";
+            format = "%.0f %%";
+        } else if (ata && !strncmp(path, "/smart/", 7) && monitor_path(path, "/smart/", &index) &&
+                   index > 0 && index < 255 && !strcmp(type, "SmartRaw") && reading == (unsigned)reading) {
+            kind = "disk-smart";
+            format = "%.0f raw";
+        } else return;
+    } else if (!cpu && !board) {
+        return;
+    } else if (!strcmp(type, "Temperature") && reading > 0 && reading <= 200 &&
+             (!local || monitor_path(id, "/temperature/", &index))) {
         kind = cpu ? "cpu-temp" : "board-temp";
         format = "%.1f °C";
-    } else if (!cpu && !strcmp(type, "Fan")) {
+    } else if (board && !strcmp(type, "Fan") && reading <= 100000 &&
+               (!local || monitor_path(id, "/fan/", &index))) {
         kind = "board-fan";
         format = "%.0f RPM";
-    } else if (!strcmp(type, "Voltage")) {
+    } else if (!strcmp(type, "Voltage") && reading > 0 && reading <= 60 &&
+               (!local || monitor_path(id, "/voltage/", &index))) {
         kind = cpu ? "cpu-volt" : "board-volt";
         format = "%.3f V";
-    } else if (!strcmp(type, "Current")) {
+    } else if (!strcmp(type, "Current") && reading <= 2000 &&
+               (!local || monitor_path(id, "/current/", &index))) {
         kind = cpu ? "cpu-current" : "board-current";
         format = "%.3f A";
-    } else if (!strcmp(type, "Power")) {
+    } else if (!strcmp(type, "Power") && reading <= 5000 &&
+               (!local || monitor_path(id, "/power/", &index))) {
         kind = cpu ? "cpu-power" : "board-power";
         format = "%.1f W";
-    } else return; // CPU clocks and load already have native PDH rows.
+    } else if (local && !strcmp(type, "Clock") && reading <= 20000 && monitor_path(id, "/clock/", &index)) {
+        kind = cpu ? "cpu-clock" : "board-clock";
+        format = "%.1f MHz";
+    } else if (local && !strncmp(id, "/amdcpu/", 8) && !strcmp(type, "Factor") &&
+               reading > 0 && reading <= 256 && monitor_path(id, "/factor/", &index)) {
+        kind = "cpu-multiplier";
+        format = "%.2f x";
+    } else if (local && board && !strcmp(type, "Flow") && reading <= 10000 && monitor_path(id, "/flow/", &index)) {
+        kind = "board-flow";
+        format = "%.1f L/h";
+    } else return;
     char name[200], label[288], value[32];
     snprintf(name, sizeof(name), "%s%s", source->prefix, id);
-    snprintf(label, sizeof(label), "%s %s %s", source->label, cpu ? "CPU" : "Board", channel);
+    snprintf(label, sizeof(label), "%s %s %s", source->label, device, channel);
     snprintf(value, sizeof(value), format, reading);
     emit_sensor_item(sb, first, name, kind, label, value);
+}
+
+static void emit_monitor_data(StrBuf *sb, int *first, const MonitorSource *source,
+                              const char *id, const char *type, const char *channel, double reading) {
+    emit_monitor_sample(sb, first, source, id, type, channel, reading, 0);
 }
 
 // Fixed-width, read-only local protocol shared with tools/BWinfoSensors.cs.
@@ -119,11 +185,18 @@ static int emit_sensor_frame(StrBuf *sb, int *first, const SensorFrame *view, UL
         if (*sequence != seq || frame.seq != seq) continue;
         if (frame.magic != 0x31535742 || !frame.tick || now - frame.tick > 3000) return 0;
         size_t before = sb->len;
+        const char *accepted[ARRAYSIZE(frame.rows)];
+        size_t used = 0;
         for (uint32_t i = 0; i < frame.count; i++) {
             const SensorRecord *r = &frame.rows[i];
-            if (sensor_field(r->id, sizeof(r->id)) && sensor_field(r->type, sizeof(r->type)) &&
-                sensor_field(r->channel, sizeof(r->channel)))
-                emit_monitor_data(sb, first, &monitor_sources[0], r->id, r->type, r->channel, r->reading);
+            if (!sensor_field(r->id, sizeof(r->id)) || !sensor_field(r->type, sizeof(r->type)) ||
+                !sensor_field(r->channel, sizeof(r->channel))) continue;
+            size_t j = 0;
+            while (j < used && strcmp(accepted[j], r->id)) j++;
+            if (j < used) continue;
+            size_t len = sb->len;
+            emit_monitor_sample(sb, first, &monitor_sources[0], r->id, r->type, r->channel, r->reading, 1);
+            if (sb->len > len) accepted[used++] = r->id;
         }
         return sb->len > before;
     }

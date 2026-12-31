@@ -37,7 +37,7 @@ try {
     }
 } finally { $zip.Dispose() }
 $target = if ($Bundle) { '/target:winexe' } else { '/target:exe' }
-& $csc /nologo /optimize+ /platform:x64 $target "/r:$Destination\LibreHardwareMonitorLib.dll" "/out:$Destination\BWinfoSensors.exe" "$PSScriptRoot\BWinfoSensors.cs"
+& $csc /nologo /optimize+ /platform:x64 $target "/r:$Destination\LibreHardwareMonitorLib.dll" "/r:$Destination\DiskInfoToolkit.dll" "/out:$Destination\BWinfoSensors.exe" "$PSScriptRoot\BWinfoSensors.cs"
 if ($LASTEXITCODE -ne 0) { throw "Sensor helper compilation failed ($LASTEXITCODE)" }
 if ($Bundle) {
     Copy-Item -LiteralPath "$PSScriptRoot\..\docs\sensor-notices.txt" -Destination $Destination

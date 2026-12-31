@@ -1,7 +1,9 @@
 // Optional, one-way sensor publisher for the current Windows logon session.
 // Compile with tools/build-sensors.ps1. No hardware control or command channel.
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.IO.MemoryMappedFiles;
 using System.Runtime.InteropServices;
@@ -10,6 +12,8 @@ using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using LibreHardwareMonitor.Hardware;
+using DiskInfoToolkit.Enums.Interop;
+using DiskInfoToolkit.Interop.Enums;
 
 internal static class BWinfoSensors
 {
@@ -17,10 +21,26 @@ internal static class BWinfoSensors
     const string Name = @"Local\BWinfoSensors-v1";
     static readonly byte[] Frame = new byte[Size];
     static readonly ManualResetEvent Stop = new ManualResetEvent(false);
+    static readonly HashSet<string> Ids = new HashSet<string>(StringComparer.Ordinal);
+    static readonly List<Reading> Clocks = new List<Reading>();
     static int count;
 
     [DllImport("kernel32.dll")]
     static extern ulong GetTickCount64();
+
+    struct Reading
+    {
+        public readonly string Type, Id, Channel;
+        public readonly float Value;
+
+        public Reading(string type, string id, string channel, float value)
+        {
+            Type = type;
+            Id = id;
+            Channel = channel;
+            Value = value;
+        }
+    }
 
     static bool PutText(int pos, int length, string text)
     {
@@ -30,32 +50,136 @@ internal static class BWinfoSensors
         return true;
     }
 
+    static void Add(Reading row)
+    {
+        if (count == Capacity || String.IsNullOrEmpty(row.Channel) || Ids.Contains(row.Id)) return;
+        int offset = 24 + count * RowBytes;
+        Array.Clear(Frame, offset, RowBytes);
+        if (!PutText(offset + 4, 20, row.Type) || !PutText(offset + 24, 104, row.Id) ||
+            !PutText(offset + 128, 96, row.Channel)) return;
+        BitConverter.GetBytes(row.Value).CopyTo(Frame, offset);
+        Ids.Add(row.Id);
+        count++;
+    }
+
     static void Collect(IHardware hardware)
     {
+        bool memory = hardware.HardwareType == HardwareType.Memory;
+        if (memory && !hardware.Identifier.ToString().StartsWith("/memory/dimm/", StringComparison.Ordinal)) return;
         hardware.Update();
         foreach (ISensor sensor in hardware.Sensors)
         {
             if (count == Capacity) return;
+            // Other DIMM temperature indices are fixed SPD resolution and limits.
+            if (memory && (sensor.SensorType != SensorType.Temperature || sensor.Index != 0)) continue;
+            float? sample = sensor.Value;
+            if (!sample.HasValue) continue;
+            float value = sample.Value;
+            if (Single.IsNaN(value) || Single.IsInfinity(value)) continue;
             switch (sensor.SensorType)
             {
-                case SensorType.Temperature:
-                case SensorType.Fan:
-                case SensorType.Power:
-                case SensorType.Current:
-                case SensorType.Voltage: break;
+                case SensorType.Temperature: if (value <= 0 || value > (memory ? 125 : 200)) continue; break;
+                case SensorType.Fan: if (value < 0 || value > 100000) continue; break;
+                case SensorType.Flow: if (value < 0 || value > 10000) continue; break;
+                case SensorType.Power: if (value < 0 || value > 5000) continue; break;
+                case SensorType.Current: if (value < 0 || value > 2000) continue; break;
+                case SensorType.Voltage: if (value <= 0 || value > 60) continue; break;
+                case SensorType.Clock:
+                    if (value < 0 || value > 20000) continue;
+                    break;
+                case SensorType.Factor:
+                    // In 0.9.6 AMD Zen core factors are clock multipliers.
+                    if (value <= 0 || value > 256 ||
+                        !sensor.Identifier.ToString().StartsWith("/amdcpu/", StringComparison.Ordinal) ||
+                        !sensor.Name.StartsWith("Core #", StringComparison.Ordinal)) continue;
+                    break;
                 default: continue;
             }
-            float? value = sensor.Value;
-            if (!value.HasValue || !(value.Value > 0 && value.Value <= 100000)) continue;
-            int offset = 24 + count * RowBytes;
-            Array.Clear(Frame, offset, RowBytes);
-            if (!PutText(offset + 4, 20, sensor.SensorType.ToString()) ||
-                !PutText(offset + 24, 104, sensor.Identifier.ToString()) ||
-                !PutText(offset + 128, 96, sensor.Name)) continue;
-            BitConverter.GetBytes(value.Value).CopyTo(Frame, offset);
-            count++;
+            var row = new Reading(sensor.SensorType.ToString(), sensor.Identifier.ToString(), sensor.Name, value);
+            if (sensor.SensorType == SensorType.Clock || sensor.SensorType == SensorType.Factor)
+                Clocks.Add(row);
+            else Add(row);
         }
-        foreach (IHardware child in hardware.SubHardware) Collect(child);
+        foreach (IHardware child in hardware.SubHardware) TryCollect(child);
+    }
+
+    static void TryCollect(IHardware hardware)
+    {
+        try { Collect(hardware); }
+        catch (Exception ex) { Console.Error.WriteLine("Hardware update failed. " + ex.Message); }
+    }
+
+    // Use LHM's bundled disk library directly. LHM's generic disk sensors
+    // collapse absent nullable temperature and remaining life into zero.
+    sealed class DiskSample
+    {
+        public readonly ulong Tick = GetTickCount64();
+        public readonly List<Reading> Rows = new List<Reading>();
+
+        public void Read(DiskInfoToolkit.Storage disk)
+        {
+            if (disk.IsNVMe || disk.DriveNumber < 0 || disk.DriveNumber > 65535 ||
+                (disk.BusType != StorageBusType.BusTypeAta && disk.BusType != StorageBusType.BusTypeSata)) return;
+            disk.Update();
+            var smart = disk.Smart;
+            if (smart == null) return;
+            string number = disk.DriveNumber.ToString(CultureInfo.InvariantCulture);
+            string id = "/ata/" + number + "/";
+            string label = "Disk " + number + " ";
+            int? temp = smart.Temperature;
+            int? life = smart.Life;
+            if (temp >= 0 && temp <= 125)
+                Rows.Add(new Reading("Temperature", id + "temperature/0", label + "Temperature", temp.Value));
+            if (life >= 0 && life <= 100 && Rows.Count < Capacity)
+                Rows.Add(new Reading("Life", id + "life/0", label + "Life remaining", life.Value));
+            if (smart.SmartAttributes == null) return;
+            foreach (var item in smart.SmartAttributes)
+            {
+                if (Rows.Count >= Capacity) break;
+                if (item == null || item.Info == null || item.Attribute.RawValue == null ||
+                    item.Attribute.RawValue.Length < 6 || item.Info.ID != item.Attribute.ID) continue;
+                string description;
+                switch (item.Info.Type)
+                {
+                    case SmartAttributeType.ReallocatedSectorsCount: description = "Reallocated sectors"; break;
+                    case SmartAttributeType.PendingSectorCount: description = "Pending sectors"; break;
+                    case SmartAttributeType.UncorrectableSectorCount: description = "Uncorrectable sectors"; break;
+                    case SmartAttributeType.CRCErrorCount: description = "CRC errors"; break;
+                    case SmartAttributeType.ReallocationEventCount: description = "Reallocation events"; break;
+                    case SmartAttributeType.PowerCycleCount: description = "Power cycles"; break;
+                    default: continue;
+                }
+                // The v1 float must represent the complete integer exactly.
+                ulong raw = item.Attribute.RawValueULong;
+                if (raw > 16777216 || item.Info.ID == 0 || item.Info.ID == 255) continue;
+                string attr = item.Info.ID.ToString(CultureInfo.InvariantCulture);
+                string channel = label + "SMART " + attr + " " + description;
+                Rows.Add(new Reading("SmartRaw", id + "smart/" + attr, channel, raw));
+            }
+        }
+    }
+
+    static volatile DiskSample latestDisk;
+
+    static void ReadDisks(object state)
+    {
+        var stop = (EventWaitHandle)state;
+        try
+        {
+            DiskInfoToolkit.StorageManager.ReloadStorages();
+            do
+            {
+                var sample = new DiskSample();
+                foreach (var disk in DiskInfoToolkit.StorageManager.Storages.ToArray())
+                {
+                    if (stop.WaitOne(0) || sample.Rows.Count >= Capacity) break;
+                    try { sample.Read(disk); }
+                    catch (Exception ex) { Console.Error.WriteLine("Disk update failed. " + ex.Message); }
+                }
+                latestDisk = sample;
+            } while (!stop.WaitOne(1000));
+        }
+        catch (Exception ex) { Console.Error.WriteLine("Disk reader unavailable. " + ex.Message); }
     }
 
     static void Publish(MemoryMappedViewAccessor view, int version, ulong tick)
@@ -129,16 +253,39 @@ internal static class BWinfoSensors
                 int version = 0;
                 try
                 {
-                    if (parent == null) Console.WriteLine("BWinfo  |  CPU and motherboard sensors  |  Ctrl+C to stop");
+                    if (parent == null) Console.WriteLine("BWinfo  |  Advanced sensors  |  Ctrl+C to stop");
                     computer.Open();
+                    new Thread(ReadDisks) { IsBackground = true }.Start(stop);
                     Stopwatch lifetime = Stopwatch.StartNew();
                     int previous = -1;
                     do
                     {
                         ulong start = GetTickCount64();
                         count = 0;
-                        foreach (IHardware hardware in computer.Hardware) Collect(hardware);
+                        Ids.Clear();
+                        Clocks.Clear();
+                        var devices = computer.Hardware;
+                        foreach (IHardware hardware in devices)
+                            if (hardware.HardwareType != HardwareType.Memory) TryCollect(hardware);
+                        foreach (IHardware hardware in devices)
+                            if (hardware.HardwareType == HardwareType.Memory) TryCollect(hardware);
+                        // A large number of per-core clocks must not evict CPU or board telemetry.
+                        foreach (var clock in Clocks) Add(clock);
+                        // Never refresh an old disk sample's timestamp. A blocked drive
+                        // must neither stall nor prematurely expire the main reader.
+                        DiskSample disk = latestDisk;
+                        if (disk != null && disk.Rows.Count != 0 && count < Capacity &&
+                            GetTickCount64() - disk.Tick <= 1500)
+                        {
+                            foreach (var row in disk.Rows) Add(row);
+                            start = Math.Min(start, disk.Tick);
+                        }
                         Publish(view, version = unchecked(version + 2), start);
+                        if (previous < 0)
+                        {
+                            try { computer.IsMemoryEnabled = true; }
+                            catch (Exception ex) { Console.Error.WriteLine("DIMM reader unavailable. " + ex.Message); }
+                        }
                         if (parent == null && previous != count)
                             Console.WriteLine("{0:HH:mm:ss}    {1,3} active channels    1 s interval", DateTime.Now, count);
                         previous = count;

@@ -332,12 +332,14 @@ jobs:
             "synchronization.lib", "bcrypt.lib", "ws2_32.lib",
             "legacy_stdio_definitions.lib", "libcmt.lib", "libucrt.lib", "libvcruntime.lib"
           )
-          $sensorTest = Join-Path $objDir "sensor-test.exe"
-          & cl.exe /nologo /O2 /MT /std:c17 /utf-8 /D_WIN32_WINNT=0x0A00 src/tools/test-sensor-sources.c `
-            "/Fo$objDir\sensor-test.obj" "/Fe$sensorTest" /link @winLibs
-          if ($LASTEXITCODE -ne 0) { throw 'Failed to compile native sensor tests' }
-          & $sensorTest
-          if ($LASTEXITCODE -ne 0) { throw 'Native sensor tests failed' }
+          foreach ($test in @("test-sensor-sources", "test-win-metrics", "test-win-health")) {
+            $sensorTest = Join-Path $objDir "$test.exe"
+            & cl.exe /nologo /O2 /MT /std:c17 /utf-8 /D_WIN32_WINNT=0x0A00 "src/tools/$test.c" `
+              "/Fo$objDir\$test.obj" "/Fe$sensorTest" /link @winLibs
+            if ($LASTEXITCODE -ne 0) { throw "Failed to compile $test" }
+            & $sensorTest
+            if ($LASTEXITCODE -ne 0) { throw "$test failed" }
+          }
 
           & lld-link.exe /NOLOGO /Brepro /DEPENDENTLOADFLAG:0x800 /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /STACK:16777216 /NODEFAULTLIB:msvcrt `
             /OPT:REF /OPT:SAFEICF /DEBUG:NONE `
