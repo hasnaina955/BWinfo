@@ -9,25 +9,27 @@
 
 **A native hardware monitor for Windows and Linux, built with [Blood](https://blood-lang.org/).** Watch live sensors, record a workload, then step through the exact moment a temperature or power reading crossed a limit.
 
-**[Download bwinfo.exe](https://github.com/hasnaina955/BWinfo/releases/latest/download/bwinfo.exe)** · [Watch Redline · 28 seconds](https://github.com/hasnaina955/BWinfo/raw/refs/heads/main/docs/redline/Redline.mp4) · [Windows benchmarks](docs/benchmarks/windows-2026-12-30/README.md) · [Hardware coverage](docs/coverage.md) · [CLI](#cli) · [Build from source](#building--testing)
+**[Windows installer](https://github.com/hasnaina955/BWinfo/releases/latest/download/BWinfo-Setup.exe)** · [Portable EXE](https://github.com/hasnaina955/BWinfo/releases/latest/download/bwinfo.exe) · [Linux downloads](#download-bwinfo-040) · [Watch Redline · 28 seconds](https://github.com/hasnaina955/BWinfo/raw/refs/heads/main/docs/redline/Redline.mp4) · [Windows benchmarks](docs/benchmarks/windows-2026-12-30/README.md) · [Hardware coverage](docs/coverage.md) · [CLI](#cli) · [Build from source](#building--testing)
 
-## BWinfo 0.4.0 candidate
+## What’s new in 0.4.0
 
 - On Windows, use **BWinfo-Setup.exe** for a per-user install with optional daily updates, or keep using the portable app. See [Windows setup and updates](docs/installation.md). Linux users can [install the Debian package](docs/linux-install.md) or extract a tarball. The Debian package is upgraded manually.
 - Open [Power](#power-and-electricity-use) to set a price per kWh in INR, EUR or USD. The dashboard shows the hourly, session and cumulative cost of tracked electricity.
 - Windows adds per-processor performance, parking and interrupt metrics, storage activity, and supported GPU readings. The optional reader adds fan control levels, ATA attributes and memory timing specifications. Linux adds hardware limits, thermal trip points, fan PWM and energy counters where available. Availability depends on hardware and permissions.
 - To check what your machine reports, see the [offline HWiNFO CSV comparison](docs/compare-coverage.md). The tool reads only the HWiNFO header. A count includes software counters and may include static specifications. It cannot establish equivalent hardware support.
 
-## Published downloads for BWinfo 0.3.0
+## Download BWinfo 0.4.0
 
 | Download | Best for |
 | --- | --- |
-| [Windows x64 EXE](https://github.com/hasnaina955/BWinfo/releases/download/v0.3.0/bwinfo.exe) | Open the dashboard directly. Includes the optional sensor helper and C runtime. |
-| [Windows x64 ZIP](https://github.com/hasnaina955/BWinfo/releases/download/v0.3.0/bwinfo-0.3.0-windows-x86_64.zip) | Includes the same EXE, a sample recording, diagnostics and the [controls guide](docs/controls.md). |
-| [Linux x86-64 desktop](https://github.com/hasnaina955/BWinfo/releases/download/v0.3.0/bwinfo-0.3.0-linux-desktop-x86_64.tar.gz) | Extract and run `./bwinfo --ui`. Includes the CLI and the Vulkan renderer. Requires a Vulkan driver and desktop libraries. |
-| [Linux x86-64 CLI](https://github.com/hasnaina955/BWinfo/releases/download/v0.3.0/bwinfo-0.3.0-linux-x86_64.tar.gz) | Take inventory and log sensors from the terminal. |
+| [Windows x64 installer](https://github.com/hasnaina955/BWinfo/releases/download/v0.4.0/BWinfo-Setup.exe) | Install for your Windows account with Start menu shortcuts and optional daily updates. Requires .NET Framework 4.8. |
+| [Windows x64 portable EXE](https://github.com/hasnaina955/BWinfo/releases/download/v0.4.0/bwinfo.exe) | Open the dashboard directly. Includes the optional sensor helper and C runtime. |
+| [Windows x64 ZIP](https://github.com/hasnaina955/BWinfo/releases/download/v0.4.0/bwinfo-0.4.0-windows-x86_64.zip) | Includes the same EXE, a sample recording, diagnostics and the [controls guide](docs/controls.md). |
+| [Debian / Ubuntu amd64](https://github.com/hasnaina955/BWinfo/releases/download/v0.4.0/bwinfo-0.4.0-linux-amd64.deb) | Install the desktop app and CLI with [APT](docs/linux-install.md). |
+| [Linux x86-64 desktop](https://github.com/hasnaina955/BWinfo/releases/download/v0.4.0/bwinfo-0.4.0-linux-desktop-x86_64.tar.gz) | Extract and run `./bwinfo --ui`. Includes the CLI and the Vulkan renderer. Requires a Vulkan driver and desktop libraries. |
+| [Linux x86-64 CLI](https://github.com/hasnaina955/BWinfo/releases/download/v0.4.0/bwinfo-0.4.0-linux-x86_64.tar.gz) | Take inventory and log sensors from the terminal. |
 
-The Windows build is **unsigned** and targets Windows 10 or 11 on an x86-64-v3 CPU (including AVX2). Check `Get-FileHash .\bwinfo.exe -Algorithm SHA256` against the [release checksums](https://github.com/hasnaina955/BWinfo/releases/download/v0.3.0/SHA256SUMS.txt) before opening it.
+The Windows installer and portable app are **unsigned** and target Windows 10 or 11 on an x86-64-v3 CPU (including AVX2). Compare the SHA-256 hash of your download with the [release checksums](https://github.com/hasnaina955/BWinfo/releases/download/v0.4.0/SHA256SUMS.txt) before opening it. For the installer, run `Get-FileHash .\BWinfo-Setup.exe -Algorithm SHA256` in PowerShell.
 
 ## Replay a temperature spike
 
