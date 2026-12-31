@@ -136,7 +136,17 @@ jobs:
           tar -czf "${dist}/${pkg_name}.tar.gz" -C "${RUNNER_TEMP}/linux-stage" "${pkg_name}"
           ls -lh "${dist}/${pkg_name}.tar.gz"
 
-      - name: Upload Linux release tarball
+      - name: Build and smoke-test Linux desktop with a static Vulkan renderer
+        working-directory: ${{ runner.temp }}/ws
+        env:
+          VER: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -qq clang-20 lld-20 libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev \
+            libharfbuzz-dev libfreetype-dev libfontconfig-dev libdbus-1-dev mesa-vulkan-drivers fonts-dejavu-core unzip
+          bash bwinfo/tools/package-linux-desktop.sh "$VER" "${RUNNER_TEMP}/linux-dist"
+
+      - name: Upload Linux release tarballs
         uses: actions/upload-artifact@v4
         with:
           name: bwinfo-linux-dist
@@ -366,6 +376,15 @@ jobs:
           # pipeline. Test both redirected child pipes and a real shell pipeline.
           & .\src\tools\smoke-windows.ps1 -Exe $exe -Panel
           & .\src\tools\test-sensor-bundle.ps1 -Exe $exe -BundleDirectory (Join-Path $env:RUNNER_TEMP "bwinfo-win-obj\sensors")
+          $meter = Join-Path $env:RUNNER_TEMP 'watts.txt'
+          try {
+            Set-Content -LiteralPath $meter -Value '200.0' -Encoding ascii
+            $env:BWINFO_WATTS_FILE = $meter
+            $watts = & $exe --energy --watch 250 --count 3 | Out-String
+            if ($LASTEXITCODE -ne 0 -or $watts -notmatch 'Wall input\s+200\.0 W\s+Session 0\.0*[1-9]\d* kWh') {
+              throw "Power meter smoke test failed ($watts)"
+            }
+          } finally { Remove-Item Env:BWINFO_WATTS_FILE -ErrorAction SilentlyContinue }
           $version = (& $exe --version | Out-String).Trim()
           if ($LASTEXITCODE -ne 0 -or $version -ne "bwinfo $env:VER") { throw "Unexpected app version ($LASTEXITCODE): $version" }
           $sysText = & $exe --cli --sys --no-color | Out-String

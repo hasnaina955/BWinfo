@@ -11,15 +11,16 @@
 
 **[Download bwinfo.exe](https://github.com/hasnaina955/BWinfo/releases/latest/download/bwinfo.exe)** · [Watch Redline · 28 seconds](https://github.com/hasnaina955/BWinfo/raw/refs/heads/main/docs/redline/Redline.mp4) · [Windows benchmarks](docs/benchmarks/windows-2026-12-30/README.md) · [Hardware coverage](docs/coverage.md) · [CLI](#cli) · [Build from source](#building--testing)
 
-## Get BWinfo 0.1.1
+## Get BWinfo 0.2.0
 
 | Download | Best for |
 | --- | --- |
-| [Windows x64 EXE](https://github.com/hasnaina955/BWinfo/releases/download/v0.1.1/bwinfo.exe) | Open the dashboard directly. The single executable includes the C runtime. |
-| [Windows x64 ZIP](https://github.com/hasnaina955/BWinfo/releases/download/v0.1.1/bwinfo-0.1.1-windows-x86_64.zip) | Includes a sample recording, PowerShell diagnostics and the [optional sensor helper setup](docs/sensor-sources.md). |
-| [Linux x86-64 tarball](https://github.com/hasnaina955/BWinfo/releases/download/v0.1.1/bwinfo-0.1.1-linux-x86_64.tar.gz) | Take inventory and log sensors from the terminal. For the desktop, follow the [Linux build instructions](#linux--wsl2-blood-v0026). |
+| [Windows x64 EXE](https://github.com/hasnaina955/BWinfo/releases/download/v0.2.0/bwinfo.exe) | Open the dashboard directly. Includes the optional sensor helper and C runtime. |
+| [Windows x64 ZIP](https://github.com/hasnaina955/BWinfo/releases/download/v0.2.0/bwinfo-0.2.0-windows-x86_64.zip) | Includes the same EXE, a sample recording, diagnostics and the [controls guide](docs/controls.md). |
+| [Linux x86-64 desktop](https://github.com/hasnaina955/BWinfo/releases/download/v0.2.0/bwinfo-0.2.0-linux-desktop-x86_64.tar.gz) | Extract and run `./bwinfo --ui`. Includes the CLI and the Vulkan renderer. Requires a Vulkan driver and desktop libraries. |
+| [Linux x86-64 CLI](https://github.com/hasnaina955/BWinfo/releases/download/v0.2.0/bwinfo-0.2.0-linux-x86_64.tar.gz) | Take inventory and log sensors from the terminal. |
 
-The Windows build is **unsigned** and targets Windows 10 or 11 on an x86-64-v3 CPU (including AVX2). Check `Get-FileHash .\bwinfo.exe -Algorithm SHA256` against the [release checksums](https://github.com/hasnaina955/BWinfo/releases/download/v0.1.1/SHA256SUMS.txt) before opening it.
+The Windows build is **unsigned** and targets Windows 10 or 11 on an x86-64-v3 CPU (including AVX2). Check `Get-FileHash .\bwinfo.exe -Algorithm SHA256` against the [release checksums](https://github.com/hasnaina955/BWinfo/releases/download/v0.2.0/SHA256SUMS.txt) before opening it.
 
 ## Replay a temperature spike
 
@@ -74,6 +75,8 @@ The dashboard opens without a separate console or an elevation prompt. Live devi
 See the [Windows startup and memory protocol](docs/coverage.md#startup-and-idle-memory-on-windows) for the benchmark included in the Windows ZIP.
 
 ## Desktop
+
+The [controls guide](docs/controls.md) covers every dashboard page, the overlay, replay, keyboard shortcuts and the Windows tray panel.
 
 Run `bwinfo --ui` for the full dashboard or `bwinfo --overlay` for the compact CPU, GPU, RAM, and temperature monitor. The compact view requests a floating window where supported by the desktop. Windows opens the dashboard by default. Use `--cli` to force terminal output.
 
@@ -171,7 +174,7 @@ The recording is held in memory as text, with one report decoded at a time. Limi
 
 **Windows** uses Win32, CPUID, DXGI, and performance counters. It can read processor activity, disk and network throughput, memory, display modes, SMBIOS DIMMs, PCI and USB devices, storage, power, and ACPI thermal zones. Compatible NVMe drives expose SMART health, spare capacity, warning flags, temperatures and lifetime counters. Drive queries are cached for 30 seconds and detailed battery readings for 15 seconds between rescans. The probe also reports CPU cache topology, hybrid core classes, battery wear and per-adapter VRAM when available. AMD ADL, NVIDIA NVML, and HWiNFO64 shared memory provide additional readings when available.
 
-In Windows builds from this branch, open **Sensors → Start advanced sensors** for CPU die and board temperatures, fans and power on supported hardware. The Windows release build embeds the helper in the EXE. Only the helper needs administrator approval. The [PawnIO driver and v0.1.1 setup](docs/sensor-sources.md) are separate. For repeatable timing and resource tests, see [Windows workloads](docs/workload-windows.md).
+Open **Sensors → Start advanced sensors** for CPU die and board temperatures, fans and power on supported Windows hardware. Only the embedded helper needs administrator approval. The [PawnIO driver](docs/sensor-sources.md) is separate. For repeatable timing and resource tests, see [Windows workloads](docs/workload-windows.md).
 
 Readings depend on drivers, permissions, and virtualization. A VM or WSL guest may see only a subset of host devices. Periodic refreshes reuse static hardware inventory. Rescan after connecting a new device.
 

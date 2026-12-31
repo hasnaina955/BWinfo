@@ -170,14 +170,7 @@ priv fn draw_power_basis(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
             v.text("title", "Battery discharge", title)
             v.text("detail", "This measures energy drawn from the battery. Charging losses are excluded.", detail)
         } else {
-            v.row("heading", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                v.text("title", "Estimate inputs", title)
-                v.spacer("space", .Fill, .Hug)
-                if reading.source == 3u64 && reading.cpu_model && provider_action(s.provider_state) == 1u64 {
-                    let button = action_style(mut v, p, false)
-                    v.button_box("helper", provider_button(s.provider_state), .Fixed(190.0), .Fixed(30.0), button, UiMsg.AdvancedSensors)
-                }
-            }
+            v.text("title", "Estimate inputs", title)
             v.row("inputs", ui.Box { gap: 24.0 }) { mut v =>
                 v.col("parts", ui.Box { gap: 9.0 }) { mut v =>
                     ledger_row(mut v, "cpu", if reading.cpu_model { "CPU from load" } else { "CPU package" }, power_watts(reading.cpu_w), p)
@@ -207,7 +200,11 @@ priv fn draw_power(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
     v.col("power", ui.Box { gap: 14.0 }) { mut v =>
         draw_power_now(s, mut v, p)
         draw_power_totals(s, mut v, p)
-        draw_power_basis(s, mut v, p)
+        if s.provider_state != 0 && (s.energy.current.cpu_model || s.provider_state != 1 ||
+            (s.energy.current.source == 0 && !s.energy.meter)) {
+            draw_provider(s, mut v, p)
+        }
+        if s.energy.current.source != 0 || s.energy.meter { draw_power_basis(s, mut v, p) }
         draw_power_days(s, mut v, p)
     }
 }
@@ -235,5 +232,25 @@ test "power page distinguishes missing intervals from zero draw and renders both
         scene.invalidate()
         let estimate = scene.step_with(state, mut shell, ui.OutlineText {}, draw_ui)
         assert !(estimate is ui.engine.FrameKind.Idle)
+    }
+}
+
+test "Power keeps the helper status and stop action after package telemetry replaces a load estimate" {
+    let state = dashboard_state(empty_hw_report(), 6, false)
+    let scene = ui.Scene.new<UiMsg>(960.0, 620.0)
+    let shell = ui.FakeShell {}
+    state.energy.current = PowerReading { watts: 90.0, source: 3, cpu_w: 30.0, cpu_model: true }
+    state.provider_state = 1
+    handle_ui(mut state, .AdvancedSensors)
+    assert state.provider_action == 1
+    state.energy.current.cpu_model = false
+    for status in [2u64, 3u64, 4u64, 5u64, 7u64, 8u64, 10u64, 11u64] {
+        state.provider_state = status
+        scene.invalidate()
+        let rendered = scene.step_with(state, mut shell, ui.OutlineText {}, draw_ui)
+        assert !(rendered is ui.engine.FrameKind.Idle)
+        handle_ui(mut state, .AdvancedSensors)
+        if status == 3 { assert state.provider_action == 2 }
+        if status == 8 { assert state.provider_action == 0 }
     }
 }

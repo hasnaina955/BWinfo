@@ -674,7 +674,8 @@ priv fn rail_nav_item(mut v: ui.View<UiMsg>, s: UiState, p: Pal, index: u64) {
     let fg = if active { p.crimson } else { p.muted }
     let row = v.style(ui.Style.plain().with_bg(bg).with_hover_bg(p.hover).with_radius(7.0).with_corners(.Rounded))
     let label = label_style(mut v, 13.5, if active { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, fg)
-    v.row_ix(index, ui.Box { h: .Fixed(42.0), pad: ui.Insets.xy(11.0, 0.0), gap: 11.0, align: .Center, style: row }) { mut v =>
+    let height: f32 = if v.height() < 720.0 { 35.0 } else { 42.0 }
+    v.row_ix(index, ui.Box { h: .Fixed(height), pad: ui.Insets.xy(11.0, 0.0), gap: 11.0, align: .Center, style: row }) { mut v =>
         v.on_click(UiMsg.SelectTab { index })
         glyph(mut v, index, fg)
         v.text("lbl", tab_title(index), label)
@@ -688,13 +689,13 @@ priv fn rail_nav_item(mut v: ui.View<UiMsg>, s: UiState, p: Pal, index: u64) {
 }
 
 priv fn draw_rail(s: UiState, mut v: ui.View<UiMsg>, p: Pal, theme: ui.tokens.Theme) {
-    let bg = v.style(ui.Style.plain().with_bg(p.rail).with_pad_xy(16.0, 24.0))
+    let compact = v.height() < 720.0
+    let bg = v.style(ui.Style.plain().with_bg(p.rail).with_pad_xy(16.0, if compact { 14.0 } else { 24.0 }))
     let name = label_style(mut v, 23.0, ui.FACE_BOLD, p.text)
     let small = label_style(mut v, 11.0, ui.FACE_MONO, p.dim)
     let body = label_style(mut v, 13.0, ui.FACE_MEDIUM, p.muted)
     let button = action_style(mut v, p, false)
     let mark = v.style(ui.Style.plain().with_bg(hex(0xF04439u32, 1.0)).with_radius(9.0).with_corners(.Rounded))
-    let compact = v.height() < 720.0
     v.col("rail", ui.Box { w: .Fixed(RAIL_W - 1.0), h: .Fill, style: bg, gap: if compact { 6.0 } else { 18.0 } }) { mut v =>
         v.row("brand", ui.Box { h: .Fixed(42.0), pad: ui.Insets.xy(7.0, 0.0), gap: 11.0, align: .Center }) { mut v =>
             v.stack("mark", ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), style: mark }) { mut v =>
@@ -725,7 +726,7 @@ priv fn draw_rail(s: UiState, mut v: ui.View<UiMsg>, p: Pal, theme: ui.tokens.Th
             rail_nav_item(mut v, s, p, 3u64)
         }
         v.spacer("flex", .Fill, .Fill)
-        v.col("dock", ui.Box { gap: 13.0 }) { mut v =>
+        v.col("dock", ui.Box { gap: if compact { 9.0 } else { 13.0 } }) { mut v =>
             hairline_h(mut v, "line", p)
             if s.duration > 0 {
                 v.button_box("next", "Next sample  ·  N", .Fill, .Fixed(32.0), button, UiMsg.StepRecording)
@@ -1059,6 +1060,23 @@ priv fn provider_message(state: u64) -> str {
     }
 }
 
+priv fn draw_provider(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
+    if s.provider_state != 0 {
+        let active = s.provider_state == 3
+        let tint = if active { p.ok } else if s.provider_state > 4 && s.provider_state != 8 { p.warn } else { p.muted }
+        let detail = label_style(mut v, 13.0, ui.FACE_MEDIUM, tint)
+        let button = action_style(mut v, p, !active && provider_action(s.provider_state) == 1)
+        v.row("advanced", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+            dot(mut v, "light", tint, 7.0)
+            v.text("message", provider_message(s.provider_state), detail)
+            v.spacer("fill", .Fill, .Hug)
+            if provider_action(s.provider_state) != 0 {
+                v.button_box("helper", provider_button(s.provider_state), .Fixed(196.0), .Fixed(34.0), button, UiMsg.AdvancedSensors)
+            }
+        }
+    }
+}
+
 priv fn draw_sensors(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
     let rows = sensor_rows(s)
     let card = panel_style(mut v, p, false, 16.0)
@@ -1073,20 +1091,7 @@ priv fn draw_sensors(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
     let filter_labels: Vec<str> = ["All", "Thermal", "Usage", "Power", "Clocks & fans", "I/O", "Pinned (${s.pinned.len()})"]
     let column_labels: Vec<str> = ["Sensor", "Current", "Minimum", "Peak", "Average"]
     v.col("sensors", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
-        if s.provider_state != 0 {
-            let active = s.provider_state == 3
-            let tint = if active { p.ok } else if s.provider_state > 4 && s.provider_state != 8 { p.warn } else { p.muted }
-            let detail = label_style(mut v, 13.0, ui.FACE_MEDIUM, tint)
-            let button = action_style(mut v, p, !active && provider_action(s.provider_state) == 1)
-            v.row("advanced", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-                dot(mut v, "light", tint, 7.0)
-                v.text("message", provider_message(s.provider_state), detail)
-                v.spacer("fill", .Fill, .Hug)
-                if provider_action(s.provider_state) != 0 {
-                    v.button_box("helper", provider_button(s.provider_state), .Fixed(196.0), .Fixed(34.0), button, UiMsg.AdvancedSensors)
-                }
-            }
-        }
+        draw_provider(s, mut v, p)
         v.row("filters", ui.Box { gap: 6.0, align: .Center }) { mut v =>
             for i in 0u64..filter_labels.len() {
                 let active = i == s.sensor_filter
@@ -1098,7 +1103,7 @@ priv fn draw_sensors(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
             }
             if wide {
                 v.spacer("fill", .Fill, .Hug)
-                v.text("count", "${rows.len()} sensors", stat)
+                v.text("count", if rows.len() == 1 { "1 sensor" } else { "${rows.len()} sensors" }, stat)
             }
         }
         v.col("ledger", ui.Box { h: .Fill, style: card, gap: 5.0 }) { mut v =>
@@ -1801,6 +1806,9 @@ priv fn run_dashboard(opts: UiOptions, energy_file: str) -> u8 needs { std.sys.F
         let _ = sh.set_min_size(960.0, 620.0)
     }
     let scene = ui.Scene.new<UiMsg>(width, height)
+    // Sampling can pause indefinitely. Commit the thumb and track with the
+    // value even when the software host has no subsequent animation tick.
+    scene.prefer(.Instant)
     let ev_buf = std.buf.filled<ui.engine.HostEvent>(32u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let text = ui.OutlineText {}
     let last_ns = std.sys.Clock.now()
