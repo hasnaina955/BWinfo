@@ -34,9 +34,12 @@ ldd "$stage/bwinfo" > "$tmp/linked"
 if grep -E 'not found|libwgpu_native' "$tmp/linked"; then exit 1; fi
 cp bwinfo/{README.md,LICENSE,docs/redline/example.ndjson} "$stage/"
 cp bwinfo/docs/controls.md "$stage/docs/"
+cp bwinfo/docs/diagnostics.md "$stage/docs/"
 # Exercise the actual renderer on a software Vulkan device in headless CI.
 icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
 test -s "$icd"
 VK_DRIVER_FILES="$icd" "$stage/bwinfo" --replay "$stage/example.ndjson" --tab 6 --screenshot "$tmp/power.png"
 test -s "$tmp/power.png"
+VK_DRIVER_FILES="$icd" "$stage/bwinfo" --replay "$stage/example.ndjson" --tab 7 --screenshot "$tmp/diagnostics.png"
+test -s "$tmp/diagnostics.png"
 tar -czf "$dist/$pkg.tar.gz" -C "$tmp" "$pkg"

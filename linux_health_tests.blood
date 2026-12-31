@@ -1,0 +1,83 @@
+namespace bwinfo
+
+test "Linux hwmon flags distinguish clear, asserted and malformed, and suppress faulted inputs" {
+    provide { std.sys.MemFs } {
+        let dir = "/vm/sys/class/hwmon/hwmon4"
+        write_mock("$dir/name", "board")?
+        write_mock("$dir/fan1_fault", "1\n")?
+        write_mock("$dir/fan1_input", "65535")?
+        write_mock("$dir/fan1_label", "Exhaust")?
+        write_mock("$dir/fan2_fault", "0")?
+        write_mock("$dir/fan2_input", "1250")?
+        write_mock("$dir/in0_label", "Rail")?
+        write_mock("$dir/in0_max_alarm", "1")?
+        write_mock("$dir/temp1_crit_alarm", "0")?
+        write_mock("$dir/temp1_alarm", "2")?
+        write_mock("$dir/temp2_fault", "unavailable")?
+        write_mock("$dir/tempX_alarm", "1")?
+        write_mock("$dir/power1_beep_alarm", "1")?
+        let rows = probe_sensors("/vm/")
+        assert rows.len() == 5
+        assert rows[0].kind == "hwmon-fault" && rows[0].value == "1"
+        assert rows[0].name == "hwmon4/fan1_fault" && rows[0].label == "board Exhaust fault"
+        assert rows[1].kind == "hwmon-fault" && rows[1].value == "0"
+        assert rows[2].name == "hwmon4/fan2" && rows[2].value == "1250 RPM"
+        assert rows[3].kind == "hwmon-alarm" && rows[3].label == "board Rail max alarm"
+        assert rows[4].name == "hwmon4/temp1_crit_alarm" && rows[4].value == "0"
+        write_mock("$dir/fan1_fault", "0")?
+        let recovered = probe_sensors("/vm")
+        assert recovered[1].name == "hwmon4/fan1" && recovered[1].value == "65535 RPM"
+    }
+}
+
+test "Linux CPU throttle counters stay per CPU and never fall back to host or package values" {
+    provide { std.sys.MemFs } {
+        let base = "/sys/devices/system/cpu"
+        write_mock("$base/cpu0/thermal_throttle/core_throttle_count", "888")?
+        write_mock("/vm$base/cpu0/thermal_throttle/package_throttle_count", "777")?
+        write_mock("/vm$base/cpu1/thermal_throttle/core_throttle_count", "0")?
+        write_mock("/vm$base/cpu4/thermal_throttle/core_throttle_count", "4294967297\n")?
+        write_mock("/vm$base/cpu5/thermal_throttle/core_throttle_count", "-1")?
+        write_mock("/vm$base/cpufreq/thermal_throttle/core_throttle_count", "6")?
+        let rows = probe_sensors("/vm/")
+        assert rows.len() == 2
+        assert rows[0].kind == "cpu-throttle" && rows[0].value == "0 events"
+        assert rows[1].name == "cpu4/core_throttle_count" && rows[1].value == "4294967297 events"
+    }
+}
+
+test "Linux pressure keeps some and full separate and omits undefined system CPU full" {
+    provide { std.sys.MemFs } {
+        write_mock("/vm/proc/pressure/cpu", "some avg10=5.30 avg60=8.00\nfull avg10=0.00\n")?
+        write_mock("/vm/proc/pressure/memory", "some avg10=bad\nfull avg60=0.00 avg10=0.02 total=20\n")?
+        write_mock("/vm/proc/pressure/io", "some avg10=0.00\nfull avg10=100.01\n")?
+        let rows = probe_sensors("/vm")
+        assert rows.len() == 3
+        assert rows[0].name == "psi/cpu" && rows[0].value == "5.30%"
+        assert rows[1].name == "psi/memory/full" && rows[1].kind == "pressure-full" && rows[1].value == "0.02%"
+        assert rows[2].name == "psi/io" && rows[2].value == "0.00%"
+    }
+}
+
+test "Linux per-interface errors and drops preserve complete columns, zero and CSV filter order" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        write_mock("/vm/proc/net/dev", "  enp3s0: 800 7 2 0 0 0 0 0 900 8 4 5 0 0 0 0\ntorn: 1 2 3 4\n")?
+        let rows = probe_sensors("/vm")
+        assert rows.len() == 4
+        assert rows[0].name == "enp3s0/rx_errors" && rows[0].kind == "net-errors" && rows[0].value == "2 errors"
+        assert rows[1].name == "enp3s0/rx_drops" && rows[1].kind == "net-drops" && rows[1].value == "0 packets"
+        assert rows[2].name == "enp3s0/tx_errors" && rows[2].value == "4 errors"
+        assert rows[3].name == "enp3s0/tx_drops" && rows[3].value == "5 packets"
+        write_mock("/vm/sys/class/power_supply/BAT0/type", "Battery")?
+        write_mock("/vm/sys/class/power_supply/BAT0/power_now", "3000000")?
+        write_mock("/vm/sys/devices/system/cpu/cpu0/thermal_throttle/core_throttle_count", "1")?
+        let cfg = parse_args(["--csv", "--cpu", "--net", "--power"])
+        let selected = probe_selected("/vm", false, cli_probe_plan(cfg))
+        let full = probe_all("/vm", false)
+        assert render_csv(selected, cfg, 1, "now") == render_csv(full, cfg, 1, "now")
+        write_mock("/vm/proc/net/dev", "enp3s0: 800 7 -1 bad 0 0 0 0 900 8 4 18446744073709551616 0 0 0 0")?
+        let changed = probe_sensors("/vm")
+        assert changed.len() == 3
+        assert changed[2].name == "enp3s0/tx_errors" && changed[2].value == "4 errors"
+    }
+}

@@ -96,15 +96,19 @@ filter();
 
 priv fn render_html(report: HwReport, opts: RenderOptions, timestamp: str) -> str {
     let rows = inventory_rows(report, opts, true)
-    let out = std.text.Builder.from_str(html_head())
-    out.push_str("<time>${html_escape(timestamp)}</time></header>")
     let title = if opts.show_sys && !report.system.hostname.is_empty() { report.system.hostname.clone() } else { "Hardware report" }
-    out.push_str("<h1>${html_escape(title)}</h1>")
     let summary: Vec<str> = []
     if opts.show_sys && !report.system.os_name.is_empty() { summary.push(report.system.os_name.clone()) }
     if opts.show_cpu && !report.cpu.model.is_empty() { summary.push(report.cpu.model.clone()) }
     if opts.show_mem && report.memory.total_kb > 0 { summary.push("${format_kib(report.memory.total_kb)} RAM") }
-    if !summary.is_empty() { out.push_str("<p>${html_escape(join_str(summary, " · "))}</p>") }
+    html_table(rows, timestamp, title, join_str(summary, " · "))
+}
+
+priv fn html_table(rows: Vec<InventoryRow>, timestamp: str, title: str, summary: str) -> str {
+    let out = std.text.Builder.from_str(html_head())
+    out.push_str("<time>${html_escape(timestamp)}</time></header>")
+    out.push_str("<h1>${html_escape(title)}</h1>")
+    if !summary.is_empty() { out.push_str("<p>${html_escape(summary)}</p>") }
     out.push_str(r#"<nav hidden><input type="search" aria-label="Search hardware" placeholder="Search hardware and readings"><output aria-live="polite"></output><button>Collapse all</button></nav>"#)
     out.push_str("<p id=\"empty\" hidden>No matching hardware found.</p>")
     let group = ""

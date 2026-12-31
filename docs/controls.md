@@ -15,12 +15,13 @@ Use the sidebar or number keys. The command line uses zero-based tab numbers.
 | 5 | System | Inspect platform, firmware, processor, memory and other inventory details. |
 | 6 | Alerts | Use − and + to change the hottest sensor, CPU or memory threshold by 5 °C or five percentage points. A badge counts active alerts. Events count new threshold crossings. |
 | 7 | Power | Check current watts, session and cumulative kWh, average, peak and tracked duration. Scroll to the input breakdown and daily totals. One electricity unit equals one kWh. |
+| 8 | Diagnostics | Read findings and recommended actions. Select Issues for warnings and critical events, Coverage for monitored groups or Gaps for incomplete groups. The arrow opens the relevant page. |
 
 **Pause / Resume** also works with **Space** or **A**. **Rescan** or **R** discovers devices again. **I** or the interval button cycles through 0.5, 1, 1.5, 3 and 5 seconds. **T** or the light mode switch changes the theme. **Reset statistics** restarts the current measurement window, keeping pins, limits and stored energy history.
 
 ## Sensors and power
 
-- Choose All, Thermal, Usage, Power, Clocks & fans, I/O or Pinned. The Power filter lists individual electrical readings. The Power page tracks energy for the computer.
+- Choose All, Thermal, Usage, Power, Clocks & fans, I/O, Pinned or Health. The Power filter lists individual electrical readings. The Power page tracks energy for the computer. Health includes event counts, SMART readings, device alarms and resource pressure.
 - Click **+** beside a channel to pin it. Click **−** to unpin it. Pinned shows the saved selection for this session.
 - Click Current, Minimum, Peak or Average to sort high to low. Click the same heading again to reverse it. Click Sensor to restore discovery order. Values in different units are ordered by their displayed numbers.
 - On Windows, **Start advanced sensors** asks for administrator approval for the embedded helper. **Stop advanced sensors** ends the helper launched from that window. **Get PawnIO** opens driver setup information. Another publisher must be stopped from its original window. Basic monitoring works without elevation.

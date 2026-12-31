@@ -1,0 +1,46 @@
+namespace bwinfo
+
+// Export just findings and channel coverage. Ordinary hardware snapshots
+// and --publish keep their existing schema for recording and replay.
+priv fn diagnostic_rows(d: Diagnostics) -> Vec<InventoryRow> {
+    let rows: Vec<InventoryRow> = []
+    let totals = "${d.critical} critical · ${d.warnings} warnings · ${d.sensors} numeric channels · ${d.external} from HWiNFO"
+    append_fact(mut rows, "Diagnostics", "Snapshot", totals)
+    if d.findings.is_empty() {
+        let text = if d.sensors == 0 { "No numeric channels available. Check coverage." }
+            else { "No findings in available data. Check coverage for missing readings." }
+        append_fact(mut rows, "Diagnostics", "Findings", text)
+    }
+    for f in d.findings {
+        append_fact(mut rows, "Findings", "[${f.level}] ${f.title}", "${f.evidence} · ${f.action}")
+    }
+    for gaps in [false, true] {
+        for c in d.coverage {
+            if (c.count == 0 || !c.state.is_empty()) != gaps { continue }
+            let group = if gaps { "Coverage gaps" } else { "Available channels" }
+            append_fact(mut rows, group, "${c.label} (${c.count})", c.detail)
+        }
+    }
+    rows
+}
+
+priv fn diagnostic_output(r: HwReport, cfg: CliConfig, timestamp: str, sample: u64) -> str {
+    let d = diagnose(r)
+    if cfg.mode == .Json || cfg.mode == .Ndjson {
+        return "{\"timestamp\":\"$timestamp\",\"sample\":$sample,\"diagnostics\":${std.json.encode(d)}}\n"
+    }
+    let rows = diagnostic_rows(d)
+    if cfg.mode == .Html {
+        return html_table(rows, timestamp, "Hardware diagnostics", "Checks cover the available readings in this snapshot.")
+    }
+    let b = std.text.Builder.from_str("BWinfo diagnostics · $timestamp\n")
+    let group = ""
+    for row in rows {
+        if group != row.group {
+            group = row.group.clone()
+            b.push_str("\n${c_hdr(cfg.opts, group)}\n")
+        }
+        b.push_str("  ${row.key}\n    ${row.value}\n")
+    }
+    b.finish()
+}

@@ -14,6 +14,7 @@ priv struct CliConfig {
     error: str = "",
     want_ui: bool = false,
     force_cli: bool = false,
+    diagnostics: bool = false,
     overlay: bool = false,
     panel: bool = false,
     tray: bool = false,
@@ -77,6 +78,7 @@ priv fn parse_args(args: Vec<str>) -> CliConfig {
         } else {
             match a {
                 "--cli" => { cfg.force_cli = true }
+                "--diagnose" => { cfg.diagnostics = true }
                 "--ui" => { cfg.want_ui = true }
                 "--gui" => { cfg.want_ui = true }
                 "--tray" => { cfg.want_ui = true; cfg.panel = true; cfg.tray = true }
@@ -141,8 +143,8 @@ priv fn parse_args(args: Vec<str>) -> CliConfig {
                     }
                 }
                 "--tab" => {
-                    cfg.start_tab = (try std.num.parse_u64(value)).ok() ?? 7
-                    if cfg.start_tab > 6 { cfg.error = "--tab expects 0..6" }
+                    cfg.start_tab = (try std.num.parse_u64(value)).ok() ?? 8
+                    if cfg.start_tab > 7 { cfg.error = "--tab expects 0..7" }
                 }
                 _ => {
                     if a.starts_with("--root=") {
@@ -166,7 +168,10 @@ priv fn parse_args(args: Vec<str>) -> CliConfig {
         cfg.opts = opts
     }
     if watch && !have_count { cfg.count = 0 }
-    if cfg.panel && (cfg.overlay || !cfg.replay.is_empty() || !cfg.root.is_empty() || !cfg.screenshot.is_empty()) {
+    if cfg.diagnostics && (cfg.want_ui || sections || cfg.opts.short ||
+        (cfg.mode != .Text && cfg.mode != .Json && cfg.mode != .Ndjson && cfg.mode != .Html)) {
+        cfg.error = "--diagnose uses all sections with text, --json, --ndjson or --html. For the dashboard use --ui --tab 7"
+    } else if cfg.panel && (cfg.overlay || !cfg.replay.is_empty() || !cfg.root.is_empty() || !cfg.screenshot.is_empty()) {
         cfg.error = "--panel and --tray require a live Windows session without overlay or screenshot"
     } else if !cfg.replay.is_empty() && !cfg.root.is_empty() {
         cfg.error = "choose a recording or a hardware root"
@@ -205,7 +210,8 @@ OUTPUT:
       --cli              Force CLI mode
       --light            Start the UI in light theme
       --tab N            Start at 0 Overview, 1 Sensors, 2 Storage & Net,
-                         3 PCI & USB, 4 System, 5 Alerts or 6 Power
+                         3 PCI & USB, 4 System, 5 Alerts, 6 Power or 7 Diagnostics
+      --diagnose         Findings, evidence and coverage (text, JSON, NDJSON, HTML)
       --energy           Live watts and session kWh by source (use with --watch)
       --screenshot PATH  Render one frame offscreen to PNG and exit
       --no-color         Disable ANSI color output
@@ -242,6 +248,7 @@ EXAMPLES:
   bwinfo --html > hardware.html
   bwinfo --json > baseline.json
   bwinfo --diff baseline.json
+  bwinfo --diagnose --json
 
 MISC:
   -h, --help             Show this help message
@@ -262,7 +269,7 @@ priv fn write_cli_error(msg: str) -> u8 needs { std.sys.Stdio } {
 }
 
 priv fn cli_probe_plan(cfg: CliConfig) -> ProbePlan {
-    if !cfg.publish_path.is_empty() || cfg.mode == .Ndjson || cfg.mode == .Xml || cfg.mode == .Json {
+    if cfg.diagnostics || !cfg.publish_path.is_empty() || cfg.mode == .Ndjson || cfg.mode == .Xml || cfg.mode == .Json {
         return full_plan()
     }
     // Alerts can depend on readings outside the requested output sections.

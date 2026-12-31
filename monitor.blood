@@ -156,7 +156,9 @@ priv fn run_monitor(cfg: CliConfig, move report: HwReport, windows: bool, plan: 
 
         // --ndjson and --publish use the same compact report for this sample.
         let snapshot = if cfg.publish_path.is_empty() { "" } else { std.json.encode(report) }
-        let output = if cfg.mode == .Energy {
+        let output = if cfg.diagnostics {
+            diagnostic_output(report, cfg, timestamp, sample)
+        } else if cfg.mode == .Energy {
             live_energy(mut energy, report, cfg.interval_ms, !cfg.root.is_empty())
             let reading = energy.current
             let total = energy.session[reading.source]

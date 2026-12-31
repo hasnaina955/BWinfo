@@ -1,0 +1,136 @@
+namespace bwinfo
+
+// Jump to all sensor rows even if the last visit showed only pinned rows.
+// Ordinary navigation still remembers the user's sensor filter.
+priv fn diagnostic_target(tab: u64) -> UiMsg {
+    if tab == 1u64 { .SelectSensorFilter { filter: 0u64 } }
+    else { .SelectTab { index: tab } }
+}
+
+priv fn diagnostic_link(mut v: ui.View<UiMsg>, tab: u64, p: Pal) {
+    let button = v.style(ui.Style.plain().with_bg(p.link_soft).with_hover_bg(p.hover)
+        .with_color(p.link).with_font(ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Center))
+        .with_radius(6.0).with_corners(.Rounded))
+    v.button_box("open", "${tab_title(tab)}  →", .Fixed(126.0), .Fixed(30.0), button, diagnostic_target(tab))
+}
+
+priv fn draw_finding(mut v: ui.View<UiMsg>, i: u64, item: Finding, p: Pal) {
+    let card = panel_style(mut v, p, false, 14.0)
+    let title = label_style(mut v, 15.0, ui.FACE_SEMIBOLD, p.text)
+    let evidence = label_style(mut v, 13.0, ui.FACE_REGULAR, p.muted)
+    let label = label_style(mut v, 12.5, ui.FACE_SEMIBOLD, p.link)
+    let action = label_style(mut v, 13.0, ui.FACE_MEDIUM, p.text)
+    v.col_ix(i, ui.Box { style: card, gap: 7.0 }) { mut v =>
+        v.row("heading", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            if item.level == "critical" { stamp(mut v, "level", "CRITICAL", p.crimson, p.crimson_soft) }
+            else if item.level == "warning" { stamp(mut v, "level", "WARNING", p.warn, p.warn_soft) }
+            else { stamp(mut v, "level", "INFO", p.muted, p.neutral_soft) }
+            v.text_box("title", item.title, .Fill, .Hug, title)
+            diagnostic_link(mut v, item.tab, p)
+        }
+        v.text_box("evidence", item.evidence, .Fill, .Hug, evidence)
+        v.row("action", ui.Box { gap: 8.0 }) { mut v =>
+            v.text("label", "Next", label)
+            v.text_box("step", item.action, .Fill, .Hug, action)
+        }
+    }
+}
+
+priv fn diagnostic_gap(group: Coverage) -> bool {
+    group.count == 0u64 || group.state == "partial" || group.state == "loading"
+}
+
+priv fn draw_coverage_row(mut v: ui.View<UiMsg>, i: u64, group: Coverage, p: Pal) {
+    let title = label_style(mut v, 14.0, ui.FACE_SEMIBOLD, p.text)
+    let detail = label_style(mut v, 12.5, ui.FACE_REGULAR, p.muted)
+    v.col_ix(i, ui.Box { gap: 10.0 }) { mut v =>
+        v.row("data", ui.Box { gap: 14.0, align: .Center }) { mut v =>
+            v.col("summary", ui.Box { gap: 4.0 }) { mut v =>
+                v.row("heading", ui.Box { gap: 9.0, align: .Center }) { mut v =>
+                    v.text("label", group.label, title)
+                    if group.state == "loading" { stamp(mut v, "pending", "Loading", p.link, p.link_soft) }
+                    else if group.state == "partial" { stamp(mut v, "partial", "Partial", p.warn, p.warn_soft) }
+                    else if group.count == 0u64 { stamp(mut v, "missing", "Unavailable", p.warn, p.warn_soft) }
+                    else { stamp(mut v, "count", "${group.count}", p.ok, p.ok_soft) }
+                }
+                v.text_box("detail", group.detail, .Fill, .Hug, detail)
+            }
+            diagnostic_link(mut v, group.tab, p)
+        }
+        hairline_h(mut v, "divider", p)
+    }
+}
+
+priv fn diagnostic_empty(filter: u64, readings: u64, groups: u64) -> str {
+    if filter >= 2u64 {
+        if groups == 0u64 { return "Coverage information is unavailable for this sample." }
+        return "All listed groups have readings in this sample."
+    }
+    if readings == 0u64 { return "No numeric sensor readings in this sample. Check coverage for missing data." }
+    if filter == 1u64 { return "No critical or warning findings in the available data." }
+    "No findings in the available data. Check coverage for unmonitored groups."
+}
+
+priv fn draw_diagnostics(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
+    // Only the active page scans the current report. Replay and rescan use
+    // the exact same path, without carrying findings between samples.
+    let d = diagnose(s.report)
+    let filter = s.diagnostic_filter
+    let gaps = 0u64
+    for group in d.coverage { if diagnostic_gap(group) { gaps += 1u64 } }
+    let total = d.coverage.len()
+    let covered = if total > 0u64 { "${total - gaps} / $total" } else { "—" }
+    let labels: Vec<str> = ["Findings (${d.findings.len()})", "Issues (${d.critical + d.warnings})", "Coverage", "Gaps ($gaps)"]
+    let strip = panel_style(mut v, p, true, 15.0)
+    let meta = label_style(mut v, 12.0, ui.FACE_MONO, p.muted)
+    let body = label_style(mut v, 13.0, ui.FACE_MEDIUM, p.muted)
+    v.col("diagnostics", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
+        v.row("summary", ui.Box { style: strip, gap: 16.0, align: .Center }) { mut v =>
+            power_metric(mut v, "critical", "Critical", "${d.critical}", if d.critical > 0u64 { p.crimson } else { p.text }, p)
+            hairline_v(mut v, "a", p, 39.0)
+            power_metric(mut v, "warnings", "Warnings", "${d.warnings}", if d.warnings > 0u64 { p.warn } else { p.text }, p)
+            hairline_v(mut v, "b", p, 39.0)
+            power_metric(mut v, "coverage", "Groups covered", covered, p.text, p)
+            hairline_v(mut v, "c", p, 39.0)
+            power_metric(mut v, "readings", "Sensor readings", "${d.sensors}", p.text, p)
+        }
+        v.row("filters", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            for i in 0u64..labels.len() {
+                let chip = filter_style(mut v, i == filter, p)
+                v.button_box("filter$i", labels[i], .Hug, .Fixed(32.0), chip, UiMsg.SelectDiagnosticFilter { filter: i })
+            }
+            if d.external > 0u64 {
+                v.spacer("fill", .Fill, .Hug)
+                v.text("imported", "${d.external} from HWiNFO", meta)
+            }
+        }
+        v.scroll("list$filter", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+            let shown = false
+            if filter >= 2u64 {
+                for i in 0u64..total {
+                    let group = d.coverage[i]
+                    if filter == 3u64 && !diagnostic_gap(group) { continue }
+                    draw_coverage_row(mut v, i, group, p)
+                    shown = true
+                }
+            } else {
+                for i in 0u64..d.findings.len() {
+                    let item = d.findings[i]
+                    if filter == 1u64 && item.level == "info" { continue }
+                    draw_finding(mut v, i, item, p)
+                    shown = true
+                }
+            }
+            if !shown {
+                v.row("empty", ui.Box { style: strip, gap: 12.0, align: .Center }) { mut v =>
+                    v.text_box("detail", diagnostic_empty(filter, d.sensors, total), .Fill, .Hug, body)
+                    if filter != 2u64 {
+                        let button = action_style(mut v, p, false)
+                        v.button_box("coverage", "View coverage", .Fixed(128.0), .Fixed(32.0), button,
+                            UiMsg.SelectDiagnosticFilter { filter: 2u64 })
+                    }
+                }
+            }
+        }
+    }
+}

@@ -217,19 +217,21 @@ pub fn refresh_windows(mut report: HwReport) needs { WinProbe } {
 }
 
 priv fn refresh_windows_selected(mut report: HwReport, mask: u64) needs { WinProbe } {
-    apply_windows_sample(mut report, windows_sample<WindowsLive>(true, mask))
+    apply_windows_sample(mut report, windows_sample<WindowsLive>(true, mask), mask)
 }
 
-priv fn apply_windows_sample(mut report: HwReport, move sample: Option<WindowsLive>) {
+priv fn apply_windows_sample(mut report: HwReport, move sample: Option<WindowsLive>, mask: u64) {
     // A failed poll clears stale readings but keeps the static inventory.
     let sensors: Vec<SensorInfo> = []
+    let memory_requested = (mask / 4) % 2 == 1
     if move sample is .Some(data) {
         report.system.uptime_secs = data.uptime_secs
         if data.memory is .Some(memory) { report.memory = memory }
+        else if memory_requested { report.memory = empty_hw_report().memory }
         report.network = data.network
         report.power = data.power
         sensors = data.sensors
-    }
+    } else if memory_requested { report.memory = empty_hw_report().memory }
     for item in move std.mem.take(mut report.sensors) {
         if item.kind.ends_with("-info") { sensors.push(move item) }
     }

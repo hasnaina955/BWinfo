@@ -1,0 +1,348 @@
+namespace bwinfo
+
+// The same evaluator runs on live and recorded frames. It never queries a
+// device in the renderer or treats the absence of a source as a clean result.
+@derive(std.Json)
+pub struct Finding {
+    level: str,
+    title: str,
+    evidence: str,
+    action: str,
+    tab: u64,
+}
+
+@derive(std.Json)
+pub struct Coverage {
+    label: str,
+    count: u64,
+    detail: str,
+    tab: u64,
+    state: str = "",
+}
+
+@derive(std.Json)
+pub struct Diagnostics {
+    findings: Vec<Finding> = [],
+    coverage: Vec<Coverage> = [],
+    warnings: u64 = 0,
+    critical: u64 = 0,
+    sensors: u64 = 0,
+    external: u64 = 0,
+}
+
+priv fn finding(mut d: Diagnostics, level: str, title: str, tab: u64, evidence: str, action: str) {
+    if level == "critical" { d.critical += 1 }
+    if level == "warning" { d.warnings += 1 }
+    d.findings.push(Finding {
+        level: level.clone(), title: title.clone(), evidence: evidence.clone(),
+        action: action.clone(), tab,
+    })
+}
+
+priv fn coverage_row(mut d: Diagnostics, label: str, count: u64, detail: str, gap: str, tab: u64) {
+    d.coverage.push(Coverage {
+        label: label.clone(), count, detail: if count > 0 { detail.clone() } else { gap.clone() }, tab,
+    })
+}
+
+// Do not add cumulative counters across devices or interpret historical
+// counts as active failures. The event sampler reports only retained records.
+priv fn event_kind(kind: str) -> bool {
+    kind == "whea-errors" || kind == "disk-errors" || kind == "display-resets" || kind == "unexpected-shutdowns"
+}
+
+priv fn event_finding(mut d: Diagnostics, s: SensorInfo, partial: bool) {
+    let raw = if partial { s.value.strip_prefix(">=") ?? s.value.clone() } else { s.value.clone() }
+    let .Some(count) = (try std.num.parse_u64(raw)).ok() else { return }
+    if count == 0 { return }
+    let scope = if partial { "At least " } else { "" }
+    let evidence = "$scope$count recorded in the last 24 hours"
+    match s.kind {
+        "whea-errors" => finding(mut d, "warning", "Hardware errors logged", 1, evidence,
+            "Check WHEA-Logger in Event Viewer for the component and error severity."),
+        "disk-errors" => finding(mut d, "warning", "Storage errors or retries", 2, evidence,
+            "Check the System log for the drive ID. Verify backups and connections."),
+        "display-resets" => finding(mut d, "warning", "Display driver resets", 1, evidence,
+            "Compare the reset times with GPU temperatures and driver changes."),
+        "unexpected-shutdowns" => finding(mut d, "warning", "Unexpected shutdowns", 4, evidence,
+            "Check the System log before each restart for power or crash events."),
+        _ => {}
+    }
+}
+
+// Keep full-width lifetime counters separate from bounded physical quantities.
+priv fn diagnostic_counter(text: str, suffix: str) -> u64 {
+    let .Some(number) = (try text.strip_suffix(suffix)).ok() else { return 0 }
+    (try std.num.parse_u64(number.trim_view())).ok() ?? 0
+}
+
+priv fn ata_finding(mut d: Diagnostics, s: SensorInfo) {
+    if !s.name.starts_with("lhm/ata/") || diagnostic_counter(s.value, " raw") == 0 { return }
+    // Use the semantic mapping from the disk library as well as the ID.
+    // Raw SMART attributes can have different meanings between vendors.
+    let evidence = "${s.label} · ${s.value}"
+    if s.name.ends_with("/smart/197") && s.label.ends_with("Pending sectors") {
+        finding(mut d, "warning", "Sectors awaiting reallocation", 2, evidence,
+            "Verify backups. Review the drive with its vendor diagnostic utility.")
+    } else if s.name.ends_with("/smart/198") && s.label.ends_with("Uncorrectable sectors") {
+        finding(mut d, "warning", "Uncorrectable sectors recorded", 2, evidence,
+            "Verify backups and check for new read errors or increasing counts.")
+    } else if s.name.ends_with("/smart/5") && s.label.ends_with("Reallocated sectors") {
+        finding(mut d, "info", "Reallocated sector history", 2, evidence,
+            "Track changes to this raw count and keep backups current.")
+    } else if s.name.ends_with("/smart/199") && s.label.ends_with("CRC errors") {
+        finding(mut d, "info", "SATA link error history", 2, evidence,
+            "If the count rises, check the SATA data cable and connection.")
+    }
+}
+
+priv fn storage_finding(mut d: Diagnostics, s: SensorInfo, thresholds: Map<str, f64>) {
+    let evidence = "${s.name} · ${s.value}"
+    match s.kind {
+        "disk-warning" => {
+            let flags = (try std.num.parse_u64(s.value)).ok() ?? 0
+            if flags > 0 && flags <= 255 {
+                let reasons: Vec<str> = []
+                if flags % 2 == 1 { reasons.push("low spare") }
+                if (flags / 2) % 2 == 1 { reasons.push("temperature") }
+                if (flags / 4) % 2 == 1 { reasons.push("reliability") }
+                if (flags / 8) % 2 == 1 { reasons.push("read-only") }
+                if (flags / 16) % 2 == 1 { reasons.push("backup device") }
+                if (flags / 32) % 2 == 1 { reasons.push("persistent memory") }
+                if flags >= 64 { reasons.push("other flags") }
+                finding(mut d, "critical", "NVMe SMART warning", 2, "${s.name} · ${join_str(reasons, ", ")}",
+                    "Back up important data. Review this drive with its vendor utility.")
+            }
+        }
+        "disk-smart" => ata_finding(mut d, s),
+        "disk-critical-time" | "disk-warning-time" => {
+            if diagnostic_counter(s.value, " min") > 0 {
+                finding(mut d, "info", "Drive thermal history", 2, "${s.label} · ${s.value} lifetime",
+                    "Check airflow if this timer continues rising during disk activity.")
+            }
+        }
+        "disk-media-errors" => {
+            if diagnostic_counter(s.value, " errors") > 0 {
+                finding(mut d, "warning", "Media errors in drive history", 2, "$evidence over the drive lifetime",
+                    "Verify backups. Check whether the media error count is increasing.")
+            }
+        }
+        "disk-unsafe-shutdowns" => {
+            if diagnostic_counter(s.value, " events") > 0 {
+                finding(mut d, "info", "Unsafe shutdown history", 2, "$evidence over the drive lifetime",
+                    "Check whether the count rises after a clean shutdown.")
+            }
+        }
+        "disk-wear" | "disk-life" => {
+            let .Some(pct) = power_quantity(s.value, "%") else { return }
+            let wear = if s.kind == "disk-life" { 100.0 - pct } else { pct }
+            if wear >= 90.0 && wear <= 255.0 && pct >= 0.0 {
+                let what = if s.kind == "disk-life" { "life remaining" } else { "endurance used" }
+                finding(mut d, "warning", "Drive endurance running low", 2, "$evidence $what",
+                    "Verify backups and plan replacement based on the drive rating.")
+            }
+        }
+        "disk-spare" => {
+            let .Some(limit) = thresholds.get_view(s.name) else { return }
+            let .Some(spare) = power_quantity(s.value, "%") else { return }
+            if spare >= 0.0 && spare < limit && limit <= 100.0 {
+                finding(mut d, "warning", "Spare capacity below threshold", 2,
+                    "$evidence available, threshold ${tenths_text(limit)}%",
+                    "Verify your backup and inspect the drive health report.")
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn reliability_finding(mut d: Diagnostics, s: SensorInfo) {
+    let evidence = "${s.label} · ${s.value}"
+    match s.kind {
+        "hwmon-fault" | "hwmon-alarm" => {
+            if s.value == "1" {
+                let fault = s.kind == "hwmon-fault"
+                finding(mut d, "warning", if fault { "Sensor fault reported" } else { "Hardware alarm active" }, 1,
+                    evidence, "Check this channel and its hardware limits before relying on it.")
+            }
+        }
+        "memory-errors" => {
+            if diagnostic_counter(s.value, " errors") > 0 {
+                if s.name.ends_with("/ue_count") {
+                    finding(mut d, "critical", "Uncorrected memory errors", 4, evidence,
+                        "Protect unsaved work. Check the kernel log and test the memory.")
+                } else if s.name.ends_with("/ce_count") {
+                    finding(mut d, "warning", "Corrected memory errors", 4, evidence,
+                        "Check the EDAC log for the affected DIMM and repeat errors.")
+                }
+            }
+        }
+        "battery-health" => {
+            let pct = power_quantity(s.value, "%") ?? -1.0
+            if pct > 0.0 && pct < 80.0 {
+                finding(mut d, "info", "Reduced battery capacity", 6, "${s.name} · ${s.value} of design capacity",
+                    "Compare full charge capacity over time if run time is short.")
+            }
+        }
+        "memory-commit-load" => {
+            let value = power_quantity(s.value, "%") ?? -1.0
+            if value >= 90.0 && value <= 100.0 {
+                finding(mut d, "warning", "Little commit capacity left", 4, "$evidence of commit limit",
+                    "Check committed memory by process and the page file settings.")
+            }
+        }
+        "pressure-full" => {
+            let pct = power_quantity(s.value, "%") ?? -1.0
+            if pct >= 10.0 && pct <= 100.0 {
+                finding(mut d, "warning", "Full resource stalls", 1, "$evidence over 10 seconds",
+                    "Check memory demand and disk activity while stalls persist.")
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn thermal_finding(mut d: Diagnostics, s: SensorInfo, limits: Map<str, f64>) {
+    let .Some(c) = power_quantity(s.value, "°C") else { return }
+    if c < -100.0 || c > 250.0 { return }
+    if limits.get_view(s.name) is .Some(limit) {
+        if limit > 0.0 && limit <= 250.0 {
+            if c >= limit {
+                finding(mut d, "critical", "Critical temperature reached", 1,
+                    "${s.label} · ${s.value} at or above ${tenths_text(limit)} °C",
+                    "Reduce load and inspect cooling for this sensor.")
+            }
+            return
+        }
+    }
+    // User alert limits and device critical points are independent. This
+    // advisory only suggests investigation and is never a shutdown limit.
+    if (s.kind == "cpu-temp" || s.kind == "gpu-temp") && c >= 90.0 {
+        finding(mut d, "warning", "High temperature reading", 1, "${s.label} · ${s.value}",
+            "Compare with the device rating and check cooling under sustained load.")
+    }
+}
+
+priv fn diagnostic_coverage(mut d: Diagnostics, counts: Map<str, u64>, log_status: str, windows: bool) {
+    let cpu = counts.get("cpu-temp") ?? 0
+    let gpu = counts.get("gpu-temp") ?? 0
+    let board = (counts.get("board-temp") ?? 0) + (counts.get("hwmon-temp") ?? 0)
+    let fans = (counts.get("board-fan") ?? 0) + (counts.get("hwmon-fan") ?? 0) + (counts.get("gpu-fan") ?? 0)
+    let disk = (counts.get("disk-warning") ?? 0) + (counts.get("disk-smart") ?? 0) + (counts.get("disk-life") ?? 0)
+    let watts = (counts.get("cpu-power") ?? 0) + (counts.get("gpu-power") ?? 0) + (counts.get("hwmon-power") ?? 0) + (counts.get("board-power") ?? 0)
+    let cpu_gap = if windows { "Try Start advanced sensors on Sensors." } else { "Check the kernel CPU temperature driver." }
+    coverage_row(mut d, "CPU temperature", cpu, "CPU temperature channels", cpu_gap, 1)
+    coverage_row(mut d, "GPU temperature", gpu, "GPU temperature channels", "Check driver support for GPU telemetry.", 1)
+    coverage_row(mut d, "Board and hwmon", board, "Board or hardware monitor temperatures", if windows { cpu_gap.clone() } else { "Check available hwmon drivers." }, 1)
+    coverage_row(mut d, "Fan speed", fans, "RPM readings, including stopped fans", "Check fan controller or driver support.", 1)
+    coverage_row(mut d, "Drive health", disk, "SMART status or attribute channels", "No drive health channel in this sample.", 2)
+    coverage_row(mut d, "Component power", watts, "Individual power readings, not a total", "Power estimates may rely on CPU load.", 6)
+    coverage_row(mut d, "Wall input", counts.get("wall-power") ?? 0, "Reported AC input channels", "Connect a compatible AC meter for wall watts.", 6)
+    if windows || !log_status.is_empty() {
+        let detail = match log_status {
+            "1 complete" => "Retained Windows events over the last 24 h",
+            "2 partial" => "Partial log. Counts are lower bounds.",
+            "3 loading" => "Waiting for the Windows System log.",
+            _ => "Windows System log unavailable in this sample.",
+        }
+        let events = (counts.get("whea-errors") ?? 0) + (counts.get("disk-errors") ?? 0) +
+            (counts.get("display-resets") ?? 0) + (counts.get("unexpected-shutdowns") ?? 0)
+        let state = if log_status == "2 partial" { "partial" } else if log_status == "3 loading" { "loading" } else { "" }
+        d.coverage.push(Coverage { label: "Event counters", count: events, detail, tab: 1, state })
+    } else {
+        coverage_row(mut d, "Memory errors", counts.get("memory-errors") ?? 0, "EDAC memory controller counters", "No EDAC counters in this sample.", 1)
+        coverage_row(mut d, "Resource stalls", counts.get("pressure-full") ?? 0, "Linux full pressure over 10 seconds", "Check for kernel PSI support.", 1)
+    }
+    let clocks = (counts.get("cpu-clock") ?? 0) + (counts.get("cpu-multiplier") ?? 0)
+    let io = (counts.get("disk-read") ?? 0) + (counts.get("disk-write") ?? 0) +
+        (counts.get("disk-read-iops") ?? 0) + (counts.get("disk-write-iops") ?? 0)
+    let net = (counts.get("net-rx-errors") ?? 0) + (counts.get("net-tx-errors") ?? 0) +
+        (counts.get("net-rx-discards") ?? 0) + (counts.get("net-tx-discards") ?? 0) +
+        (counts.get("net-drops") ?? 0) + (counts.get("net-errors") ?? 0)
+    coverage_row(mut d, "CPU frequency", clocks, "Reported clocks and multipliers", "No CPU clock channels in this sample.", 1)
+    coverage_row(mut d, "GPU memory", counts.get("gpu-vram") ?? 0, "Dedicated video memory usage", "Check graphics driver telemetry support.", 1)
+    coverage_row(mut d, "Storage activity", io, "Throughput and operations per second", "Rates may need a second sample.", 2)
+    coverage_row(mut d, "Network integrity", net, "Cumulative interface errors and drops", "No packet error counters in this sample.", 1)
+    if windows {
+        coverage_row(mut d, "Memory commitment", counts.get("memory-commit-load") ?? 0,
+            "Committed memory relative to the system limit", "Memory commitment unavailable.", 1)
+    }
+}
+
+pub fn diagnose(r: HwReport) -> Diagnostics {
+    let d = Diagnostics {}
+    let counts: Map<str, u64> = Map.new()
+    let limits: Map<str, f64> = Map.new()
+    let spare: Map<str, f64> = Map.new()
+    let log_status = ""
+    let throttled = false
+    let network = false
+    for s in r.sensors {
+        if s.kind == "event-log-status" { log_status = s.value.clone(); continue }
+        if s.kind.ends_with("-info") || reading_number(s.value).is_none() { continue }
+        d.sensors += 1
+        if s.name.starts_with("hwinfo/") || s.kind.starts_with("hwinfo-") {
+            d.external += 1
+            if s.kind == "wall-power" && power_quantity(s.value, "W") is .Some(w) {
+                if w >= 0.0 { counts.insert("wall-power", (counts.get("wall-power") ?? 0) + 1) }
+            }
+            continue
+        }
+        let cpu_hwmon = s.kind == "hwmon-temp" && (s.label.starts_with("coretemp ") ||
+            s.label.starts_with("k10temp ") || s.label.starts_with("zenpower ") || s.label.starts_with("k8temp "))
+        let kind = if cpu_hwmon { "cpu-temp" } else { s.kind.clone() }
+        let n = counts.get(kind) ?? 0
+        counts.insert(kind, n + 1)
+        if s.kind == "thermal-limit" {
+            if (try s.name.strip_suffix("_crit")).ok() is .Some(id) {
+                if power_quantity(s.value, "°C") is .Some(limit) { limits.insert(id.clone(), limit) }
+            }
+        } else if s.kind == "disk-spare-threshold" {
+            if power_quantity(s.value, "%") is .Some(limit) { spare.insert(s.name.clone(), limit) }
+        }
+    }
+    diagnostic_coverage(mut d, counts, log_status, r.system.os_name.contains("Windows"))
+    if log_status == "2 partial" {
+        finding(mut d, "info", "Partial event history", 1, "Some Windows System records were not checked.",
+            "Use Event Viewer for the full retained history.")
+    }
+    if ram_warning(r.memory, 90) && r.memory.used_kb <= r.memory.total_kb {
+        finding(mut d, "warning", "High physical memory usage", 4,
+            "${format_pct(r.memory.used_kb, r.memory.total_kb)} of ${format_kib(r.memory.total_kb)} in use",
+            "Check memory use by process if the computer is slow.")
+    }
+    for s in r.sensors {
+        if s.name.starts_with("hwinfo/") { continue }
+        if event_kind(s.kind) {
+            if log_status == "1 complete" || log_status == "2 partial" {
+                event_finding(mut d, s, log_status == "2 partial")
+            }
+        } else if s.kind.starts_with("disk-") {
+            storage_finding(mut d, s, spare)
+        } else if s.kind.ends_with("-temp") {
+            thermal_finding(mut d, s, limits)
+        } else if s.kind == "cpu-throttle" {
+            if !throttled && diagnostic_counter(s.value, " events") > 0 {
+                throttled = true
+                finding(mut d, "info", "CPU throttling history", 1, "${s.label} · ${s.value} recorded",
+                    "Track changes under load. Sibling threads can share this count.")
+            }
+        } else if s.kind.starts_with("net-") && (s.kind.ends_with("-errors") || s.kind.ends_with("-discards") || s.kind == "net-drops") {
+            if !network && (diagnostic_counter(s.value, " errors") > 0 || diagnostic_counter(s.value, " packets") > 0) {
+                network = true
+                finding(mut d, "info", "Network errors or drops recorded", 2, "${s.label} · ${s.value} cumulative",
+                    "Check whether the counter rises during connectivity problems.")
+            }
+        } else {
+            reliability_finding(mut d, s)
+        }
+    }
+    // Stable severity order, retaining device enumeration order within each level.
+    let ordered: Vec<Finding> = []
+    for level in ["critical", "warning", "info"] {
+        for f in d.findings {
+            if f.level == level { ordered.push(f.clone()) }
+        }
+    }
+    d.findings = ordered
+    d
+}

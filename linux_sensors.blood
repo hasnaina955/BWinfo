@@ -20,6 +20,13 @@ priv fn sensor_reading(mut out: Vec<SensorInfo>, move sensor: SensorInfo) {
 }
 
 priv fn hwmon_measurement(channel: str, attr: str, gpu: bool) -> (str, u64, str) {
+    if attr == "fault" && ((channel.starts_with("temp") && is_all_digits(channel, 4)) ||
+        (channel.starts_with("fan") && is_all_digits(channel, 3))) {
+        return ("hwmon-fault", 1, "")
+    }
+    if (attr == "alarm" || attr.ends_with("_alarm")) && hwmon_alarm(channel, attr) {
+        return ("hwmon-alarm", 1, "")
+    }
     if channel.starts_with("temp") {
         if attr == "crit" { return ("thermal-limit", 1000, "°C") }
         if attr == "input" { return (if gpu { "gpu-temp" } else { "hwmon-temp" }, 1000, "°C") }
@@ -39,10 +46,11 @@ priv fn hwmon_measurement(channel: str, attr: str, gpu: bool) -> (str, u64, str)
     ("", 1, "")
 }
 
-// All supported readings (average, cap, crit and input) sort before label.
-// Search only the rest of this channel's run in the current directory snapshot.
-priv fn hwmon_label(dir: str, files: Vec<str>, start: u64, channel: str) -> str needs { std.sys.Fs } {
+// A channel can expose just a max_alarm, which sorts after its label.
+priv fn hwmon_label(dir: str, files: Vec<str>, index: u64, channel: str) -> str needs { std.sys.Fs } {
     let prefix = "${channel}_"
+    let start = index
+    while start > 0 && files[start - 1].starts_with(prefix) { start -= 1 }
     for i in start..files.len() {
         if !files[i].starts_with(prefix) { break }
         if files[i][prefix.len()..files[i].len()] == "label" {
@@ -61,18 +69,25 @@ priv fn append_hwmon(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
         let files = list_sorted_names(dir)
         let last_channel = ""
         let custom = ""
+        let faulted = ""
         for i in 0u64..files.len() {
             let .Some(file) = files.get_view(i) else { continue }
             let .Some(split) = (try file.find("_")).ok() else { continue }
             let channel = file[0..split]
             let attr = file[split + 1..file.len()]
             let (kind, scale, unit) = hwmon_measurement(channel, attr, gpu)
-            if kind.is_empty() { continue }
-            let value = measured_value(read_trimmed("$dir/$file"), scale, unit)
+            if kind.is_empty() || (attr == "input" && channel == faulted) { continue }
+            let raw = read_trimmed("$dir/$file")
+            let flag = kind == "hwmon-alarm" || kind == "hwmon-fault"
+            if flag && raw != "0" && raw != "1" { continue }
+            // The ABI marks faulted readings as untrustworthy. In the sorted
+            // directory, fanN_fault and tempN_fault precede the matching input.
+            if kind == "hwmon-fault" && raw == "1" { faulted = channel.clone() }
+            let value = if flag { raw } else { measured_value(raw, scale, unit) }
             if value.is_empty() { continue }
             if last_channel != channel {
                 last_channel = channel.clone()
-                custom = hwmon_label(dir, files, i + 1, channel)
+                custom = hwmon_label(dir, files, i, channel)
                 if custom.is_empty() {
                     custom = if gpu && channel == "freq1" { "Core" }
                         else if gpu && channel == "freq2" { "Memory" }
@@ -83,7 +98,12 @@ priv fn append_hwmon(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
                 "crit" => " critical",
                 "cap" => " limit",
                 "average" => " average",
-                _ => "",
+                _ => {
+                    if flag {
+                        let flag_name = attr.clone()
+                        " ${flag_name.replace("_", " ")}"
+                    } else { "" }
+                },
             }
             let id = if attr == "input" { "$name/$channel" } else { "$name/$file" }
             out.push(SensorInfo { name: id, kind, label: "$chip $custom$suffix".trim(), value })
@@ -139,6 +159,7 @@ priv fn append_cpu_clocks(mut out: Vec<SensorInfo>, root: str) needs { std.sys.F
             sensor_reading(mut out, SensorInfo { name: name.clone(), kind: "cpu-clock", label: label, value: value })
         }
     }
+    append_cpu_throttling(mut out, root)
 }
 
 priv fn append_battery(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
@@ -156,25 +177,6 @@ priv fn append_battery(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs }
             if design > 0 && full > 0 {
                 let health = tenths_text(100.0 * full.to_f64() / design.to_f64())
                 sensor_reading(mut out, SensorInfo { name: name.clone(), kind: "battery-health", label: "$name full vs design", value: "$health%" })
-                break
-            }
-        }
-    }
-}
-
-/// Linux PSI measures the fraction of time that work stalled on a resource.
-priv fn append_pressure(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
-    let base = join_root(root, "/proc/pressure")
-    for resource in ["cpu", "memory", "io"] {
-        let text = read_trimmed("$base/$resource")
-        if !text.starts_with("some ") { continue }
-        let line = text.lines()[0].clone()
-        for field in line.split_whitespace() {
-            if (try field.strip_prefix("avg10=")).ok() is .Some(value) {
-                let .Some(pct) = (try std.num.parse_f64(value)).ok() else { continue }
-                if pct >= 0.0 && pct <= 100.0 {
-                    sensor_reading(mut out, SensorInfo { name: "psi/$resource", kind: "pressure", label: "$resource stalls • 10s", value: "$value%" })
-                }
                 break
             }
         }

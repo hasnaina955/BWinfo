@@ -89,8 +89,9 @@ Run `bwinfo --ui` for the full dashboard or `bwinfo --overlay` for the compact C
 | System | Review CPU features, firmware, memory modules, graphics adapters, and displays. |
 | Alerts | Change temperature, CPU, and memory limits. Track current warnings, peak values, and threshold crossings. |
 | Power | View watts, average and peak draw, session kWh, cumulative kWh and the last 30 days monitored. |
+| Diagnostics | Review current warnings, hardware history, sensor coverage and missing data. Follow a finding to the relevant page. |
 
-Press **1–7** to change views, **Space** to pause or resume, **I** to cycle between 0.5, 1, 1.5, 3, and 5 seconds, **R** to rescan hardware, and **T** to toggle the theme. **Reset statistics** restarts session totals and preserves saved energy history.
+Press **1–8** to change views, **Space** to pause or resume, **I** to cycle between 0.5, 1, 1.5, 3, and 5 seconds, **R** to rescan hardware, and **T** to toggle the theme. **Reset statistics** restarts session totals and preserves saved energy history.
 
 ```sh
 bwinfo --ui --light --tab 1
@@ -99,7 +100,20 @@ bwinfo --tab 5 --screenshot alerts.png
 bwinfo --overlay --screenshot monitor.png
 ```
 
-CLI tab numbers run from 0 to 6 in the order shown above. Screenshots use an offscreen surface. Linux screenshots of the overview, overlay, sensors, and alerts collect a short burst of samples for history and statistics.
+CLI tab numbers run from 0 to 7 in the order shown above. Screenshots use an offscreen surface. Linux screenshots of the overview, overlay, sensors, and alerts collect a short burst of samples for history and statistics.
+
+## Hardware diagnostics
+
+In the development build, press **8** or run `bwinfo --ui --tab 7`. **Findings** includes historical observations. **Issues** shows warnings and critical conditions. **Coverage** and **Gaps** identify the channels available in the current sample. Open **Sensors → Health** for the underlying readings.
+
+```sh
+bwinfo --diagnose
+bwinfo --diagnose --html > health.html
+bwinfo --diagnose --json
+bwinfo --diagnose --ndjson --watch 1000 --count 60 > health.ndjson
+```
+
+Read the [diagnostics guide](docs/diagnostics.md) for thresholds, optional hardware sources, event history and sampling limits. The v0.2.0 release predates these controls.
 
 ## Power and electricity use
 

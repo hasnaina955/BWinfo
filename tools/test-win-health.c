@@ -164,12 +164,18 @@ static void test_cache(void) {
             assert(!health_busy);
             emit_windows_health(&out, &first, live);
             assert(!strcmp(out.values[0], states[state]));
-            if (state == HEALTH_COMPLETE || state == HEALTH_PARTIAL) {
+            if (state == HEALTH_PARTIAL) {
+                assert(out.emitted == 2 && !strcmp(out.values[1], ">=12"));
+            } else if (state == HEALTH_COMPLETE) {
                 assert(out.emitted == 5 && !strcmp(out.values[1], "12"));
                 for (int i = 2; i <= 4; i++) assert(!strcmp(out.values[i], "0"));
             } else assert(out.emitted == 1);
         }
     }
+    health_cache.state = HEALTH_COMPLETE;
+    health_due = 70000;
+    assert(health_snapshot(69999).state == HEALTH_COMPLETE);
+    assert(health_snapshot(70000).state == HEALTH_UNAVAILABLE);
     health_busy = 1;
     health_started = health_due = 60000;
     health_cache.state = HEALTH_COMPLETE;

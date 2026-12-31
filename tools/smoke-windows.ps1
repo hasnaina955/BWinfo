@@ -56,6 +56,14 @@ try {
     $snapshot = [IO.File]::ReadAllText($file) | ConvertFrom-Json
     if ($last.sample -ne 2 -or $snapshot.memory.used_kb -ne $last.report.memory.used_kb) { throw 'Snapshot mismatch.' }
     $null = Invoke-BWinfoCheck @('--diff',$file)
+    $health = Invoke-BWinfoCheck @('--diagnose','--json') | ConvertFrom-Json
+    if (!$health.diagnostics.coverage.Count -or $health.diagnostics.sensors -lt 1) {
+        throw 'Diagnostic coverage missing.'
+    }
+    $diagnosticHtml = Invoke-BWinfoCheck @('--diagnose','--html')
+    if (!$diagnosticHtml.Contains('Hardware diagnostics') -or !$diagnosticHtml.Contains('CPU temperature')) {
+        throw 'Diagnostic HTML missing.'
+    }
     $csv = @(Invoke-BWinfoCheck @('--csv','--mem') | ConvertFrom-Csv)
     if ($csv.Count -lt 1) { throw 'No memory CSV rows.' }
     if ($CadenceSamples) {

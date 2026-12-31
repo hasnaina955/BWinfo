@@ -1,0 +1,92 @@
+namespace bwinfo
+
+// Accept standard channel and limit alarm files only. The legacy "alarms"
+// bitmask and writable beep controls have different semantics.
+priv fn hwmon_alarm(channel: str, attr: str) -> bool {
+    let voltage = channel.starts_with("in") && is_all_digits(channel, 2)
+    let temperature = channel.starts_with("temp") && is_all_digits(channel, 4)
+    let current = channel.starts_with("curr") && is_all_digits(channel, 4)
+    let fan = channel.starts_with("fan") && is_all_digits(channel, 3)
+    let power = channel.starts_with("power") && is_all_digits(channel, 5)
+    let analog = voltage || temperature || current
+    match attr {
+        "alarm" => analog || fan || power || (channel.starts_with("intrusion") && is_all_digits(channel, 9)),
+        "min_alarm" => analog || fan,
+        "max_alarm" => analog || fan || power,
+        "crit_alarm" => analog || power,
+        "lcrit_alarm" => analog,
+        "emergency_alarm" => analog,
+        "lemergency_alarm" => voltage,
+        "cap_alarm" => power,
+        _ => false,
+    }
+}
+
+/// Counts are cumulative per logical CPU. Package counts are broadcast to
+/// every sibling, so never sum these or interpret them as current throttling.
+priv fn append_cpu_throttling(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
+    let base = join_root(root, "/sys/devices/system/cpu")
+    for cpu in list_sorted_names(base) {
+        if !cpu.starts_with("cpu") || !is_all_digits(cpu, 3) { continue }
+        let raw = read_trimmed("$base/$cpu/thermal_throttle/core_throttle_count")
+        let .Some(count) = (try std.num.parse_u64(raw)).ok() else { continue }
+        out.push(SensorInfo { name: "$cpu/core_throttle_count", kind: "cpu-throttle",
+            label: "$cpu thermal throttles", value: "$count events" })
+    }
+}
+
+// The kernel exports two groups of eight counters. Read the proc snapshot
+// once for all interfaces. RX drops also include missed packets on Linux.
+priv fn append_network_health(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
+    let text = read_optional_text(join_root(root, "/proc/net/dev"))
+    for line in text.lines_views() {
+        let .Some(colon) = (try line.find(":")).ok() else { continue }
+        let iface = line[0..colon].trim_view()
+        if iface.is_empty() || iface.contains("/") || iface.words_views().len() != 1 { continue }
+        let cols = line[colon + 1..line.len()].words_views()
+        if cols.len() != 16 { continue }
+        for offset in [0u64, 8u64] {
+            let direction = if offset == 0 { "rx" } else { "tx" }
+            if (try std.num.parse_u64(cols[offset + 2])).ok() is .Some(count) {
+                out.push(SensorInfo { name: "$iface/${direction}_errors", kind: "net-errors",
+                    label: "$iface $direction errors", value: "$count errors" })
+            }
+            if (try std.num.parse_u64(cols[offset + 3])).ok() is .Some(count) {
+                out.push(SensorInfo { name: "$iface/${direction}_drops", kind: "net-drops",
+                    label: "$iface $direction drops", value: "$count packets" })
+            }
+        }
+    }
+}
+
+// System-wide CPU "full" is undefined. Memory and I/O "full" measure the
+// fraction of time all non-idle tasks stalled together over the last 10s.
+priv fn append_pressure(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
+    let base = join_root(root, "/proc/pressure")
+    for resource in ["cpu", "memory", "io"] {
+        let text = read_optional_text("$base/$resource")
+        for line in text.lines_views() {
+            let fields = line.words_views()
+            if fields.len() < 2 { continue }
+            let full = fields[0] == "full" && resource != "cpu"
+            if !full && fields[0] != "some" { continue }
+            for field in fields {
+                if !field.starts_with("avg10=") { continue }
+                let value = field[6..field.len()]
+                let .Some(pct) = (try std.num.parse_f64(value)).ok() else { break }
+                if pct >= 0.0 && pct <= 100.0 {
+                    let name = if full { "psi/$resource/full" } else { "psi/$resource" }
+                    let kind = if full { "pressure-full" } else { "pressure" }
+                    let label = if full { "$resource full stalls • 10s" } else { "$resource stalls • 10s" }
+                    out.push(SensorInfo { name, kind, label, value: "$value%" })
+                }
+                break
+            }
+        }
+    }
+}
+
+priv fn append_linux_health(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
+    append_pressure(mut out, root)
+    append_network_health(mut out, root)
+}

@@ -111,7 +111,7 @@ test "dashboard controls and both themes lay out at minimum window size" {
     record_readings(mut state)
     let scene = ui.Scene.new<UiMsg>(960.0, 620.0)
     let shell = ui.FakeShell {}
-    for i in 0u64..6u64 {
+    for i in 0u64..8u64 {
         handle_ui(mut state, .SelectTab { index: i })
         handle_ui(mut state, .ToggleLight)
         scene.invalidate()
@@ -122,6 +122,115 @@ test "dashboard controls and both themes lay out at minimum window size" {
     assert !state.auto_refresh
     handle_ui(mut state, .CycleInterval)
     assert state.interval_ms == 3000
+}
+
+test "diagnostic links reveal evidence even if Sensors previously showed only pins" {
+    let state = dashboard_state(empty_hw_report(), 7, false)
+    assert state.tab == 7 && tab_title(state.tab) == "Diagnostics"
+    assert dashboard_state(empty_hw_report(), 8, false).tab == 0
+    state.report.sensors = [
+        SensorInfo { name: "events", kind: "event-log-status", label: "System log", value: "3 loading" },
+        SensorInfo { name: "disk", kind: "disk-errors", label: "Errors", value: "0" },
+        SensorInfo { name: "cpu", kind: "cpu-user", label: "User", value: "20.0%" },
+    ]
+    record_readings(mut state)
+    assert state.sensor_stats.len() == 2
+    handle_ui(mut state, .SelectSensorFilter { filter: 6 })
+    assert sensor_rows(state).is_empty()
+    handle_ui(mut state, .SelectTab { index: 7 })
+    handle_ui(mut state, .SelectDiagnosticFilter { filter: 3 })
+    handle_ui(mut state, diagnostic_target(1))
+    assert state.tab == 1 && state.sensor_filter == 0 && sensor_rows(state).len() == 3
+    handle_ui(mut state, .SelectSensorFilter { filter: 7 })
+    let rows = sensor_rows(state)
+    assert rows.len() == 2 && rows[0] == 0 && rows[1] == 1
+    handle_ui(mut state, .SelectTab { index: 7 })
+    assert state.diagnostic_filter == 3
+    handle_ui(mut state, diagnostic_target(2))
+    assert state.tab == 2 && state.sensor_filter == 7
+}
+
+test "sensor groups include platform health, pressure, memory, scheduling and I/O counters" {
+    for kind in ["hwmon-fault", "hwmon-alarm", "cpu-throttle", "pressure-full", "whea-errors",
+        "net-errors", "net-drops", "net-tx-discards", "net-rx-errors", "disk-media-errors", "disk-warning",
+        "disk-life", "disk-smart", "memory-errors", "unexpected-shutdowns", "display-resets", "event-log-status"] {
+        assert sensor_matches_filter(kind, 7)
+    }
+    for kind in ["cpu-user", "cpu-kernel", "cpu-interrupt", "cpu-dpc", "pressure-full",
+        "memory-commit-load", "memory-page-faults", "memory-paged-pool", "memory-nonpaged-pool", "gpu-shared"] {
+        assert sensor_matches_filter(kind, 2)
+    }
+    for kind in ["disk-read-latency", "disk-write-iops", "net-tx-pps", "net-drops"] {
+        assert sensor_matches_filter(kind, 5)
+    }
+    assert !sensor_matches_filter("cpu-throttle", 1)
+    assert !sensor_matches_filter("memory-errors", 2)
+    assert !sensor_matches_filter("memory-temp", 2)
+    assert sensor_matches_filter("cpu-multiplier", 4)
+    assert !sensor_matches_filter("cpu-load", 7)
+    assert stat_value("disk-read-latency", 0.025) == "0.025"
+}
+
+test "diagnostics redraw removes resolved readings and keeps informational findings out of Issues" {
+    let state = dashboard_state(empty_hw_report(), 7, false)
+    state.report.sensors = [
+        SensorInfo { name: "fan1", kind: "hwmon-fault", label: "Fan 1", value: "1" },
+        SensorInfo { name: "cpu0", kind: "cpu-throttle", label: "Core 0", value: "2 events" },
+    ]
+    let scene = ui.Scene.new<UiMsg>(960.0, 620.0)
+    scene.prefer(.Instant)
+    let shell = ui.FakeShell {}
+    let page = ui.key("root").child("main").child("diagnostics")
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw_ui)
+    assert scene.rect_of(page.child("list0").index(1).child("evidence")) is .Some(_)
+    handle_ui(mut state, .SelectDiagnosticFilter { filter: 1 })
+    scene.invalidate()
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw_ui)
+    let list = page.child("list1")
+    assert scene.rect_of(list.index(0).child("action").child("step")) is .Some(_)
+    assert scene.rect_of(list.index(1)) is .None
+    state.report.sensors[0].value = "0"
+    scene.invalidate()
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw_ui)
+    assert scene.rect_of(list.index(0)) is .None
+    assert scene.rect_of(list.child("empty")) is .Some(_)
+}
+
+test "compact replay keeps diagnostics, playback and reset reachable in both themes" {
+    let event = Coverage { label: "Events", count: 4, detail: "", tab: 1 }
+    assert !diagnostic_gap(event)
+    event.state = "partial"
+    assert diagnostic_gap(event)
+    event.state = "loading"
+    event.count = 0
+    assert diagnostic_gap(event)
+    let state = dashboard_state(empty_hw_report(), 7, false)
+    state.duration = 2
+    state.position = 1
+    let scene = ui.Scene.new<UiMsg>(960.0, 620.0)
+    scene.prefer(.Instant)
+    let shell = ui.FakeShell {}
+    let rail = ui.key("root").child("rail")
+    let page = ui.key("root").child("main").child("diagnostics")
+    for light in [false, true] {
+        state.light = light
+        for i in 0u64..4u64 {
+            handle_ui(mut state, .SelectDiagnosticFilter { filter: i })
+            scene.invalidate()
+            let kind = scene.step_with(state, mut shell, ui.OutlineText {}, draw_ui)
+            assert !(kind is ui.engine.FrameKind.Idle)
+            let .Some(next) = scene.rect_of(rail.child("dock").child("next")) else { assert false; return }
+            let .Some(reset) = scene.rect_of(rail.child("dock").child("reset")) else { assert false; return }
+            let .Some(nav) = scene.rect_of(rail.child("nav")) else { assert false; return }
+            let .Some(gaps) = scene.rect_of(page.child("filters").child("filter3")) else { assert false; return }
+            assert nav.bottom() <= next.y && reset.bottom() <= 620.0
+            assert gaps.right() <= 960.0 && gaps.h >= 30.0
+            assert scene.rect_of(page.child("list$i")) is .Some(_)
+        }
+    }
+    assert diagnostic_empty(0, 0, 4).contains("No numeric")
+    assert diagnostic_empty(1, 20, 4).contains("available data")
+    assert diagnostic_empty(3, 20, 0).contains("unavailable")
 }
 
 test "drive capacity excludes partitions and virtual volumes while retaining their rows" {

@@ -1,0 +1,125 @@
+namespace bwinfo
+
+priv fn diag_input(id: str, kind: str, value: str) -> SensorInfo {
+    SensorInfo { name: id.clone(), kind: kind.clone(), label: id.clone(), value: value.clone() }
+}
+
+test "diagnostics keep inventory, missing data, HWiNFO imports and genuine zero distinct" {
+    let r = empty_hw_report()
+    let empty = diagnose(r)
+    assert empty.sensors == 0 && empty.findings.is_empty()
+    r.sensors = [
+        diag_input("gpu0", "graphics-info", "4096 MiB"),
+        diag_input("gpu/fan", "gpu-fan", "0 RPM"),
+        diag_input("ambient", "board-temp", "n/a"),
+        diag_input("hwinfo/42", "hwinfo-temp", "100 °C"),
+        diag_input("events/state", "event-log-status", "3 loading"),
+    ]
+    let d = diagnose(r)
+    assert d.sensors == 2 && d.external == 1 && d.findings.is_empty()
+    assert d.coverage[0].count == 0 && d.coverage[3].count == 1
+    assert d.coverage[7].state == "loading"
+}
+
+test "SMART spare and temperature limits use device identity regardless of row order" {
+    let r = empty_hw_report()
+    r.sensors = [
+        diag_input("a", "disk-spare", "11%"),
+        diag_input("b", "disk-spare-threshold", "15%"),
+        diag_input("a", "disk-spare-threshold", "10%"),
+        diag_input("h/temp2_crit", "thermal-limit", "40 °C"),
+        diag_input("h/temp1", "hwmon-temp", "59 °C"),
+        diag_input("h/temp1_crit", "thermal-limit", "60 °C"),
+    ]
+    assert diagnose(r).findings.is_empty()
+    r.sensors[0].value = "9%"
+    r.sensors[4].value = "60 °C"
+    let d = diagnose(r)
+    assert d.warnings == 1 && d.critical == 1
+    assert d.findings[0].level == "critical" && d.findings[1].evidence.contains("10.0%")
+}
+
+test "event history is never inferred from unavailable or partial queries" {
+    let r = empty_hw_report()
+    r.sensors = [
+        diag_input("events/1", "disk-errors", "2"),
+        diag_input("events/status", "event-log-status", "0 unavailable"),
+    ]
+    assert diagnose(r).findings.is_empty()
+    r.sensors[1].value = "2 partial"
+    r.sensors[0].value = ">=2"
+    let cfg = parse_args(["--below", "disk-errors=3"])
+    assert monitor_alerts(r, cfg).is_empty()
+    let d = diagnose(r)
+    assert d.coverage[7].state == "partial" && d.warnings == 1
+    assert d.findings[0].evidence.starts_with("At least 2 ")
+    r.sensors[1].value = "1 complete"
+    r.sensors[0].value = "0"
+    assert diagnose(r).findings.is_empty()
+}
+
+test "disk health decodes SMART flags and separates lifetime from current readings" {
+    let r = empty_hw_report()
+    r.sensors = [
+        diag_input("d", "disk-unsafe-shutdowns", "20480 events"),
+        diag_input("d", "disk-warning", "12"),
+        diag_input("d", "disk-media-errors", "4294967296 errors"),
+        diag_input("d", "disk-wear", "100%"),
+        diag_input("d", "disk-temp", "99 °F"),
+    ]
+    let d = diagnose(r)
+    assert d.critical == 1 && d.warnings == 2 && d.findings.len() == 4
+    assert d.findings[0].evidence.contains("reliability") && d.findings[0].evidence.contains("read-only")
+    assert d.findings[3].level == "info"
+}
+
+test "ATA counters require typed identifiers, raw units and known attribute meanings" {
+    let r = empty_hw_report()
+    r.sensors = [
+        SensorInfo { name: "lhm/ata/4/smart/197", label: "Disk 4 SMART 197 Pending sectors", kind: "disk-smart", value: "2 raw" },
+        SensorInfo { name: "lhm/ata/4/smart/199", label: "Disk 4 SMART 199 CRC errors", kind: "disk-smart", value: "5 raw" },
+        SensorInfo { name: "lhm/ata/4/smart/5", label: "Vendor counter", kind: "disk-smart", value: "8 raw" },
+    ]
+    let d = diagnose(r)
+    assert d.findings.len() == 2 && d.warnings == 1 && d.critical == 0
+    assert d.findings[1].title == "SATA link error history"
+    r.sensors[0].value = "0 raw"
+    r.sensors[1].value = "10%"
+    assert diagnose(r).findings.is_empty()
+}
+
+test "diagnostics prioritize uncorrected memory errors and separate readings from advisories" {
+    let r = empty_hw_report()
+    r.sensors = [
+        diag_input("mc0/ce_count", "memory-errors", "7 errors"),
+        diag_input("mc1/ue_count", "memory-errors", "1 errors"),
+        diag_input("cpu0", "cpu-throttle", "2 events"),
+        diag_input("cpu1", "cpu-throttle", "2 events"),
+        diag_input("psi/io/full", "pressure-full", "10.5%"),
+        diag_input("gpu", "gpu-temp", "99 °C"),
+        diag_input("memory/commit", "memory-commit-load", "98%"),
+        diag_input("x", "battery-health", "30%"),
+        diag_input("y", "hwmon-alarm", "1"),
+    ]
+    let d = diagnose(r)
+    assert d.critical == 1 && d.warnings == 5 && d.findings.len() == 8
+    assert d.findings[0].title == "Uncorrected memory errors"
+}
+
+test "diagnostic exports are explicit and preserve normal snapshot and replay schemas" {
+    let r = empty_hw_report()
+    r.sensors = [diag_input("<script>", "disk-warning", "4")]
+    for arg in ["--json", "--html", "--ndjson"] {
+        let cfg = parse_args(["--diagnose", arg.clone()])
+        assert cfg.error.is_empty()
+        let output = diagnostic_output(r, cfg, "2026-12-30T13:13:13Z", 1)
+        assert output.contains("NVMe SMART warning")
+        if arg == "--html" { assert output.contains("&lt;script&gt;") }
+        else { assert output.contains("\"diagnostics\"") && !output.contains("\"hostname\"") }
+    }
+    assert !parse_args(["--diagnose", "--cpu"]).error.is_empty()
+    assert !parse_args(["--diagnose", "--energy"]).error.is_empty()
+    assert !parse_args(["--diagnose", "--ui"]).error.is_empty()
+    assert !parse_args(["--ui", "--tab", "invalid"]).error.is_empty()
+    assert parse_args(["--diagnose", "--ndjson", "--watch", "100"]).error.is_empty()
+}

@@ -82,7 +82,8 @@ test "daily retention and power command routing" {
     for i in 1u64..32u64 { add_day(mut days, "day$i", 1, 1.0) }
     assert days.len() == 30 && days[0].date == "day2"
     assert parse_args(["--ui", "--tab", "6"]).error.is_empty()
-    assert !parse_args(["--ui", "--tab", "7"]).error.is_empty()
+    assert parse_args(["--ui", "--tab", "7"]).error.is_empty()
+    assert !parse_args(["--ui", "--tab", "8"]).error.is_empty()
     assert !parse_args(["--energy", "--json"]).error.is_empty()
     let cfg = parse_args(["--energy", "--watch", "500", "--count", "2"])
     assert cfg.mode == .Energy && cfg.error.is_empty() && cli_probe_plan(cfg).cpu_metrics

@@ -313,7 +313,7 @@ priv fn active_sensors(root: str) -> Vec<SensorInfo> needs { std.sys.Fs } {
     append_hwmon(mut out, root)
     append_cpu_clocks(mut out, root)
     append_battery(mut out, root)
-    append_pressure(mut out, root)
+    append_linux_health(mut out, root)
     append_memory_errors(mut out, root)
     out
 }
@@ -393,6 +393,7 @@ priv fn full_plan() -> ProbePlan {
 priv fn append_selected_metrics(mut sensors: Vec<SensorInfo>, root: str, plan: ProbePlan) needs { std.sys.Fs } {
     if plan.cpu_metrics { append_cpu_clocks(mut sensors, root) }
     if plan.battery_metrics { append_battery(mut sensors, root) }
+    if plan.net_metrics { append_network_health(mut sensors, root) }
 }
 
 priv fn probe_selected(root: str, include_loop: bool, plan: ProbePlan) -> HwReport needs { std.sys.Fs, std.sys.Env } {

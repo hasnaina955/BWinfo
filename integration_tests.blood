@@ -66,11 +66,25 @@ test "Windows refresh retains static sensors once and discards stale readings on
         uptime_secs: 23, memory: .Some(report.memory.clone()), network: [], power: [],
         sensors: [SensorInfo { name: "gpu", kind: "gpu-load", label: "GPU", value: "55%" }],
     }
-    apply_windows_sample(mut report, .Some(next))
+    apply_windows_sample(mut report, .Some(next), windows_mask(full_plan()))
     assert report.system.uptime_secs == 23
     assert report.sensors.len() == 2 && report.sensors[0].value == "55%" && report.sensors[1] == display
-    apply_windows_sample(mut report, .None)
+    apply_windows_sample(mut report, .None, windows_mask(full_plan()))
     assert report.sensors.len() == 1 && report.sensors[0] == display
+}
+
+test "Windows keeps unrequested memory and clears failed samples before diagnostics and alerts" {
+    let r = empty_hw_report()
+    r.memory.total_kb = 100
+    r.memory.used_kb = 96
+    let omitted = WindowsLive { uptime_secs: 1, memory: .None, network: [], sensors: [], power: [] }
+    apply_windows_sample(mut r, .Some(omitted.clone()), 128)
+    assert ram_warning(r.memory, 90)
+    apply_windows_sample(mut r, .Some(omitted), windows_mask(full_plan()))
+    assert r.memory.total_kb == 0 && !ram_warning(r.memory, 90)
+    r.memory.total_kb = 100
+    apply_windows_sample(mut r, .None, 4)
+    assert r.memory.total_kb == 0
 }
 
 test "Windows selective probes avoid unrelated sensor initialization" {

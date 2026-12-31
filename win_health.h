@@ -185,7 +185,9 @@ static void health_emit(StrBuf *sb, int *first, const HealthSample *sample) {
     for (unsigned i = 0; i < ARRAYSIZE(rows); i++) {
         char name[48], value[16];
         snprintf(name, sizeof(name), "events/%s", rows[i].kind);
-        snprintf(value, sizeof(value), "%u", sample->counts[i]);
+        // A lower bound must not feed exact counters, means or --below rules.
+        if (sample->state == HEALTH_PARTIAL && !sample->counts[i]) continue;
+        snprintf(value, sizeof(value), sample->state == HEALTH_PARTIAL ? ">=%u" : "%u", sample->counts[i]);
         emit_sensor_item(sb, first, name, rows[i].kind, rows[i].label, value);
     }
 }
@@ -199,6 +201,8 @@ static HealthSample health_snapshot(ULONGLONG now) {
             sample.state = HEALTH_UNAVAILABLE;
         else if (sample.state == HEALTH_UNAVAILABLE || now >= health_due + HEALTH_GRACE_MS)
             sample.state = HEALTH_LOADING;
+    } else if (now >= health_due) {
+        sample.state = HEALTH_UNAVAILABLE;
     }
     return sample;
 }
