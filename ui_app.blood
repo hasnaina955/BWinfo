@@ -1792,7 +1792,7 @@ priv fn run_dashboard(opts: UiOptions, energy_file: str) -> u8 needs { std.sys.F
         record_readings(mut state)
     }
 
-    if !starting && !replay { live_energy(mut state.energy, state.report, state.interval_ms) }
+    if !starting && !replay { live_energy(mut state.energy, state.report, state.interval_ms, state.custom_root) }
     defer sh.close()
     if opts.overlay {
         let _ = sh.set_window_level(.Floating)
@@ -1882,7 +1882,7 @@ priv fn run_dashboard(opts: UiOptions, energy_file: str) -> u8 needs { std.sys.F
                 refresh_windows(mut state.report)
             }
             record_readings(mut state)
-            live_energy(mut state.energy, state.report, state.interval_ms)
+            live_energy(mut state.energy, state.report, state.interval_ms, state.custom_root)
             if !state.auto_refresh { state.energy.connected = false }
             last_ns = now_ns
             scene.invalidate()

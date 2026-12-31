@@ -16,6 +16,8 @@ priv struct PowerReading {
     source: u64 = 0,
     cpu_w: f64 = -1.0,
     gpu_w: f64 = -1.0,
+    gpu_count: u64 = 0,
+    gpu_uncertain: bool = false,
     cpu_model: bool = false,
 }
 
@@ -85,37 +87,68 @@ priv fn package_priority(s: SensorInfo) -> u64 {
     0
 }
 
-// Prefer one native GPU reading to an overlapping HWiNFO channel. Linux
-// exports both input and average for some chips. Never add both, power
-// limits, individual rails or CPU-integrated graphics domains.
-priv fn board_gpu_priority(s: SensorInfo) -> u64 {
+@derive(Copy)
+priv struct GpuBoardWatts {
+    watts: f64,
+    rank: u64,
+}
+
+// Only the native providers identify individual boards. HWiNFO row
+// numbers identify channels, which can overlap each other or native data.
+// Empty ID with nonzero rank denotes a single anonymous fallback.
+priv fn gpu_board_channel(s: SensorInfo) -> (str, u64) {
     let label = s.label
     let board = label == "GPU Power" || label == "GPU Board Power" ||
         label == "GPU Total Board Power" || label == "Total Graphics Power"
-    if s.kind == "hwinfo-power" && board { return 1 }
-    if s.kind != "gpu-power" { return 0 }
-    if board || label == "Board" || label == "GPU" { return 3 }
-    if s.name.ends_with("/power") && (s.name.starts_with("nv") || s.name.starts_with("gpu")) &&
-        label.ends_with(" Power") && !label.contains("Radeon(TM) Graphics") &&
-        !label.contains("Memory") && !label.contains("Core") && !label.contains("Limit") { return 3 }
-    for chip in ["amdgpu", "nvidia", "nouveau", "radeon"] {
-        if !label.starts_with("$chip ") { continue }
-        let channel = label[chip.len() + 1..label.len()]
-        if channel == "power1" || channel == "PPT" || channel == "Board" { return 3 }
-        if channel == "power1 average" || channel == "PPT average" || channel == "Board average" { return 2 }
+    if s.kind == "hwinfo-power" && board { return ("", 1) }
+    if s.kind != "gpu-power" { return ("", 0) }
+    let total = board || label == "Board" || label == "GPU"
+    let .Some(split) = (try s.name.find("/")).ok() else {
+        return ("", if total { 2u64 } else { 0u64 })
     }
-    0
+    // Native names contain one decimal device index. Bound the retained key
+    // even for untrusted snapshots and ignore aliases with leading zeroes.
+    if split > 15 { return ("", 0) }
+    let id = s.name[0..split].clone()
+    let channel = s.name[split + 1..s.name.len()]
+    let prefix = if id.starts_with("nv") { 2u64 } else if id.starts_with("gpu") { 3u64 }
+        else if id.starts_with("hwmon") { 5u64 } else { 0u64 }
+    if prefix == 0 { return ("", if total { 2u64 } else { 0u64 }) }
+    if !is_all_digits(id, prefix) || (id.len() > prefix + 1 && id.byte(prefix) == 48) { return ("", 0) }
+    if prefix == 5 {
+        if channel != "power1" && channel != "power1_average" { return ("", 0) }
+        let rank = if channel == "power1" { 3u64 } else { 2u64 }
+        if total { return (id, rank) }
+        for chip in ["amdgpu", "nvidia", "nouveau", "radeon"] {
+            if !label.starts_with("$chip ") { continue }
+            let domain = label[chip.len() + 1..label.len()]
+            if domain == "power1" || domain == "PPT" || domain == "Board" ||
+                domain == "power1 average" || domain == "PPT average" || domain == "Board average" {
+                return (id, rank)
+            }
+        }
+        return ("", 0)
+    }
+    if channel != "power" { return ("", 0) }
+    if total { return (id, 3) }
+    if !label.ends_with(" Power") || label.contains("Graphics Power") ||
+        label.contains("Integrated") || label.contains("iGPU") || label.contains("APU") ||
+        label.contains("Memory") || label.contains("Core") || label.contains("Limit") ||
+        label.contains("Rail") || label.contains("VRM") || label.contains("Chip") { return ("", 0) }
+    (id, 3)
 }
 
 /// Pick one source per sample. Direct AC and battery readings already
 /// include the components and never receive an efficiency correction.
 priv fn choose_power(r: HwReport, settings: PowerSettings) -> PowerReading {
-    let ac: f64 = -1.0
     let load: f64 = -1.0
     let cpu: f64 = -1.0
-    let gpu: f64 = -1.0
     let cpu_rank = 0u64
-    let gpu_rank = 0u64
+    let boards: Map<str, GpuBoardWatts> = Map.new()
+    let fallback = GpuBoardWatts { watts: -1.0, rank: 0 }
+    let fallback_name = ""
+    let ambiguous = false
+    let overflow = false
     for s in r.sensors {
         if s.kind == "cpu-load" && load < 0.0 {
             let .Some(pct) = power_quantity(s.value, "%") else { continue }
@@ -127,22 +160,31 @@ priv fn choose_power(r: HwReport, settings: PowerSettings) -> PowerReading {
         let .Some(w) = power_quantity(s.value, "W") else { continue }
         if w < 0.0 { continue }
         if s.kind == "wall-power" { return PowerReading { watts: w, source: 1 } }
-        if s.kind == "hwinfo-power" && (s.label == "PSU Input Power" || s.label == "AC Input Power") {
-            if ac < 0.0 { ac = w }
-            continue
-        }
         let rank = package_priority(s)
         if rank > cpu_rank && w > 0.0 {
             cpu_rank = rank
             cpu = w
         }
-        let graphics = board_gpu_priority(s)
-        if graphics > gpu_rank {
-            gpu_rank = graphics
-            gpu = w
+        if s.kind != "gpu-power" && s.kind != "hwinfo-power" { continue }
+        let (id, priority) = gpu_board_channel(s)
+        if priority == 0 { continue }
+        let reading = GpuBoardWatts { watts: w, rank: priority }
+        if id.is_empty() {
+            if fallback.rank > 0 && (s.name != fallback_name || w != fallback.watts) { ambiguous = true }
+            if priority > fallback.rank {
+                fallback = reading
+                fallback_name = if s.name.len() <= 128 { s.name.clone() } else { "" }
+            }
+        } else {
+            if boards.lookup(id) is .Some(existing) {
+                if existing.rank >= priority { continue }
+            } else if boards.len() >= 256 {
+                overflow = true
+                continue
+            }
+            boards.insert(id, reading)
         }
     }
-    if ac >= 0.0 { return PowerReading { watts: ac, source: 1 } }
     let draw = discharging_watts(r)
     if draw > 0.0 { return PowerReading { watts: draw, source: 2 } }
     let model = cpu < 0.0
@@ -151,9 +193,15 @@ priv fn choose_power(r: HwReport, settings: PowerSettings) -> PowerReading {
         cpu = settings.idle_w + (settings.load_w - settings.idle_w) * load / 100.0
     }
     if settings.other_w < 0.0 || settings.efficiency <= 0.0 || settings.efficiency > 1.0 { return PowerReading {} }
+    let gpu: f64 = if boards.is_empty() { fallback.watts } else { 0.0 }
+    for id in boards.keys_view() {
+        if boards.get_view(id) is .Some(board) { gpu += board.watts }
+    }
+    let gpu_count = if boards.is_empty() && fallback.rank > 0 { 1u64 } else { boards.len() }
+    let gpu_uncertain = overflow || (boards.is_empty() && ambiguous)
     let watts = (cpu + std.num.max(0.0, gpu) + settings.other_w) / settings.efficiency
     if !std.f64.is_finite(watts) || watts > 20000.0 { return PowerReading {} }
-    PowerReading { watts, source: 3, cpu_w: cpu, gpu_w: gpu, cpu_model: model }
+    PowerReading { watts, source: 3, cpu_w: cpu, gpu_w: gpu, gpu_count, gpu_uncertain, cpu_model: model }
 }
 
 test "power selection keeps empty and incomplete hardware unavailable" {
@@ -166,12 +214,14 @@ test "power selection keeps empty and incomplete hardware unavailable" {
         SensorInfo { name: "h", kind: "hwinfo-power", label: "CPU Package Power Limit", value: "120 W" },
         SensorInfo { name: "h2", kind: "hwinfo-power", label: "PSU Output Power", value: "180 W" },
         SensorInfo { name: "h3", kind: "hwinfo-power", label: "GPU AC Input Power", value: "90 W" },
+        SensorInfo { name: "h4", kind: "hwinfo-power", label: "AC Input Power", value: "81 W" },
+        SensorInfo { name: "h5", kind: "hwinfo-power", label: "PSU Input Power", value: "82 W" },
         SensorInfo { name: "cpu0", kind: "cpu-core-load", label: "Logical CPU 0", value: "100%" },
     ]
     assert choose_power(r, PowerSettings {}).source == 0
 }
 
-test "explicit AC wins over exact HWiNFO input, discharge and components" {
+test "only dedicated wall readings outrank discharge and components" {
     let r = empty_hw_report()
     r.power = [PowerInfo { name: "BAT0", kind: "Battery", status: "Discharging", capacity_pct: "" }]
     r.sensors = [
@@ -179,10 +229,10 @@ test "explicit AC wins over exact HWiNFO input, discharge and components" {
         SensorInfo { name: "BAT0", kind: "battery-power", label: "BAT0 draw", value: "40 W" },
         SensorInfo { name: "hwinfo/1", kind: "hwinfo-power", label: "PSU Input Power", value: "122.5 W" },
     ]
-    let ac = choose_power(r, PowerSettings {})
-    assert ac.source == 1 && ac.watts == 122.5
+    let battery = choose_power(r, PowerSettings {})
+    assert battery.source == 2 && battery.watts == 40.0
     r.sensors[2].label = "AC Input Power"
-    assert choose_power(r, PowerSettings {}).watts == 122.5
+    assert choose_power(r, PowerSettings {}).source == 2
     r.sensors.push(SensorInfo { name: "meter", kind: "wall-power", label: "Meter", value: "110 W" })
     let wall = choose_power(r, PowerSettings {})
     assert wall.source == 1 && wall.watts == 110.0
@@ -233,6 +283,56 @@ test "power estimate chooses a single package and a single GPU total" {
     let result = choose_power(r, PowerSettings { other_w: 30.0, efficiency: 0.8 })
     assert result.source == 3 && !result.cpu_model
     assert result.cpu_w == 50.0 && result.gpu_w == 80.0 && result.watts == 200.0
+    assert result.gpu_count == 1 && !result.gpu_uncertain
+}
+
+test "distinct native GPU boards contribute once across duplicates and overlapping providers" {
+    let r = empty_hw_report()
+    r.sensors = [
+        SensorInfo { name: "cpu", kind: "cpu-power", label: "CPU Package", value: "30 W" },
+        SensorInfo { name: "hwinfo/1", kind: "hwinfo-power", label: "GPU Power", value: "85 W" },
+        SensorInfo { name: "nv0/power", kind: "gpu-power", label: "NVIDIA GPU Power", value: "80 W" },
+        SensorInfo { name: "nv1/power", kind: "gpu-power", label: "NVIDIA GPU Power", value: "50 W" },
+        SensorInfo { name: "nv0/power", kind: "gpu-power", label: "NVIDIA GPU Power", value: "80 W" },
+        SensorInfo { name: "gpu0/power", kind: "gpu-power", label: "AMD Radeon RX 7900 Power", value: "100 W" },
+        SensorInfo { name: "gpu1/power", kind: "gpu-power", label: "AMD Radeon(TM) Graphics Power", value: "10 W" },
+        SensorInfo { name: "gpu2/power", kind: "gpu-power", label: "GPU Core Power", value: "20 W" },
+        SensorInfo { name: "nv0/memory", kind: "gpu-power", label: "GPU Power", value: "20 W" },
+        SensorInfo { name: "hwinfo/2", kind: "hwinfo-power", label: "GPU Board Power", value: "95 W" },
+    ]
+    let result = choose_power(r, PowerSettings { other_w: 0.0, efficiency: 1.0 })
+    assert result.gpu_count == 3 && result.gpu_w == 230.0 && !result.gpu_uncertain
+    assert result.watts == 260.0
+}
+
+test "Linux GPU input supersedes only its own average in either order" {
+    let r = empty_hw_report()
+    r.sensors = [
+        SensorInfo { name: "cpu", kind: "cpu-load", label: "CPU Load", value: "30%" },
+        SensorInfo { name: "hwmon9/power1_average", kind: "gpu-power", label: "amdgpu PPT average", value: "89 W" },
+        SensorInfo { name: "hwmon12/power1", kind: "gpu-power", label: "nvidia power1", value: "55 W" },
+        SensorInfo { name: "hwmon9/power1", kind: "gpu-power", label: "amdgpu PPT", value: "90 W" },
+        SensorInfo { name: "hwmon12/power1_average", kind: "gpu-power", label: "nvidia power1 average", value: "54 W" },
+        SensorInfo { name: "hwmon13/power1_average", kind: "gpu-power", label: "amdgpu power1 average", value: "35 W" },
+        SensorInfo { name: "hwmon13/power2", kind: "gpu-power", label: "GPU Power", value: "12 W" },
+        SensorInfo { name: "hwmon14/power1", kind: "gpu-power", label: "i915 power1", value: "11 W" },
+    ]
+    let result = choose_power(r, PowerSettings {})
+    assert result.gpu_count == 3 && result.gpu_w == 180.0 && !result.gpu_uncertain
+}
+
+test "anonymous GPU readings retain one total and flag ambiguous channel identities" {
+    let r = empty_hw_report()
+    r.sensors = [
+        SensorInfo { name: "cpu", kind: "cpu-load", label: "CPU Load", value: "30%" },
+        SensorInfo { name: "hwinfo/1", kind: "hwinfo-power", label: "GPU Power", value: "85 W" },
+        SensorInfo { name: "hwinfo/1", kind: "hwinfo-power", label: "GPU Power", value: "85 W" },
+    ]
+    let single = choose_power(r, PowerSettings {})
+    assert single.gpu_count == 1 && single.gpu_w == 85.0 && !single.gpu_uncertain
+    r.sensors.push(SensorInfo { name: "hwinfo/2", kind: "hwinfo-power", label: "GPU Power", value: "70 W" })
+    let uncertain = choose_power(r, PowerSettings {})
+    assert uncertain.gpu_count == 1 && uncertain.gpu_w == 85.0 && uncertain.gpu_uncertain
 }
 
 test "load estimate distinguishes a missing GPU from a reported zero" {
@@ -241,6 +341,7 @@ test "load estimate distinguishes a missing GPU from a reported zero" {
     r.sensors = [SensorInfo { name: "cpu", kind: "cpu-load", label: "CPU Load", value: "25.0%" }]
     let estimate = choose_power(r, settings)
     assert estimate.source == 3 && estimate.cpu_model && estimate.gpu_w == -1.0
+    assert estimate.gpu_count == 0 && !estimate.gpu_uncertain
     assert estimate.cpu_w == 30.0 && estimate.watts == 50.0
     r.sensors.push(SensorInfo { name: "nv0/power", kind: "gpu-power", label: "NVIDIA GPU Power", value: "0 W" })
     assert choose_power(r, settings).gpu_w == 0.0

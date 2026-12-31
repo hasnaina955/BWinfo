@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#include <time.h>
 
 typedef struct {
     char *data;
@@ -1695,6 +1696,16 @@ typedef struct {
 } HwinfoReading_t;
 #pragma pack(pop)
 
+// Reject a stalled publisher. Only original channel metadata identifies AC
+// input, since the displayed label can be edited to name any sensor.
+static const char *hwinfo_power_kind(const HwinfoReading_t *rd, int64_t poll, int64_t now) {
+    if (poll <= 0 || now < poll || now - poll > 10) return NULL;
+    if (!strncmp(rd->szUnit, "W", sizeof(rd->szUnit)) &&
+        (!strncmp(rd->szLabelOrig, "PSU Input Power", sizeof(rd->szLabelOrig)) ||
+         !strncmp(rd->szLabelOrig, "AC Input Power", sizeof(rd->szLabelOrig)))) return "wall-power";
+    return "hwinfo-power";
+}
+
 static void emit_hwinfo_shm_sensors(StrBuf *sb, int *first) {
     HANDLE h = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Global\\HWiNFO_SENS_SM2");
     if (!h) h = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\HWiNFO_SENS_SM2");
@@ -1703,25 +1714,33 @@ static void emit_hwinfo_shm_sensors(StrBuf *sb, int *first) {
     if (base) {
         MEMORY_BASIC_INFORMATION mbi;
         if (VirtualQuery(base, &mbi, sizeof(mbi)) && mbi.RegionSize >= sizeof(HwinfoHeader_t)) {
-            const HwinfoHeader_t *hdr = (const HwinfoHeader_t *)base;
+            HwinfoHeader_t header;
+            memcpy(&header, base, sizeof(header));
+            const HwinfoHeader_t *hdr = &header;
             if (hdr->dwSignature == 0x53695748u && hdr->dwSizeOfReadingElement >= sizeof(HwinfoReading_t) && hdr->dwNumReadingElements <= 4096) {
                 size_t total = (size_t)hdr->dwOffsetOfReadingSection + (size_t)hdr->dwSizeOfReadingElement * (size_t)hdr->dwNumReadingElements;
                 if (total <= mbi.RegionSize) {
                     DWORD limit = hdr->dwNumReadingElements;
+                    const int64_t now = (int64_t)time(NULL);
                     for (DWORD i = 0; i < limit; i++) {
-                        const HwinfoReading_t *rd = (const HwinfoReading_t *)(base + hdr->dwOffsetOfReadingSection + (size_t)i * hdr->dwSizeOfReadingElement);
+                        HwinfoReading_t snapshot;
+                        memcpy(&snapshot, base + hdr->dwOffsetOfReadingSection + (size_t)i * hdr->dwSizeOfReadingElement, sizeof(snapshot));
+                        const HwinfoReading_t *rd = &snapshot;
                         const char *kind = NULL;
                         if (rd->tReading == 1) kind = "hwinfo-temp";
                         else if (rd->tReading == 2) kind = "hwinfo-volt";
                         else if (rd->tReading == 3) kind = "hwinfo-fan";
                         else if (rd->tReading == 4) kind = "hwinfo-current";
-                        else if (rd->tReading == 5) kind = "hwinfo-power";
+                        else if (rd->tReading == 5) {
+                            kind = hwinfo_power_kind(rd, hdr->poll_time, now);
+                            if (!kind) continue;
+                        }
                         else if (rd->tReading == 6) kind = "hwinfo-clock";
                         else if (rd->tReading == 7) kind = "hwinfo-usage";
                         else if (rd->tReading == 8) kind = "hwinfo-other";
                         else continue;
                         char lbl[129], unit[17], sname[32], val[64];
-                        memcpy(lbl, rd->szLabelUser[0] ? rd->szLabelUser : rd->szLabelOrig, 128);
+                        memcpy(lbl, rd->tReading != 5 && rd->szLabelUser[0] ? rd->szLabelUser : rd->szLabelOrig, 128);
                         lbl[128] = '\0';
                         memcpy(unit, rd->szUnit, 16);
                         unit[16] = '\0';

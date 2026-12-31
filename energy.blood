@@ -35,6 +35,7 @@ priv struct EnergyTracker {
     previous_ns: u64 = 0,
     connected: bool = false,
     saving: bool = false,
+    retrying: bool = false,
     dirty: bool = false,
     saved_ns: u64 = 0,
     path: str = "",
@@ -102,7 +103,8 @@ priv fn energy_sample(mut e: EnergyTracker, reading: PowerReading, now: u64, max
     let prev = e.current
     let source = reading.source
     let same = source != 0 && prev.source == source && prev.cpu_model == reading.cpu_model &&
-        (prev.gpu_w >= 0.0) == (reading.gpu_w >= 0.0)
+        (prev.gpu_w >= 0.0) == (reading.gpu_w >= 0.0) && prev.gpu_count == reading.gpu_count &&
+        prev.gpu_uncertain == reading.gpu_uncertain
     let contiguous = e.connected && same && now > e.previous_ns && now - e.previous_ns <= max_gap
     if !contiguous { e.history.clear() }
     let seconds = if contiguous { (now - e.previous_ns).to_f64() / 1000000000.0 } else { 0.0 }

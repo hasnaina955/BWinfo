@@ -119,6 +119,7 @@ priv fn draw_power_totals(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
             v.text("title", "Energy by source", title)
             v.spacer("space", .Fill, .Hug)
             if !e.saving { stamp(mut v, "disabled", "History off", p.warn, p.warn_soft) }
+            if e.retrying { stamp(mut v, "retry", "Save pending", p.warn, p.warn_soft) }
             v.text("units", "1 unit = 1 kWh", label)
         }
         hairline_h(mut v, "rule", p)
@@ -180,7 +181,8 @@ priv fn draw_power_basis(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
             v.row("inputs", ui.Box { gap: 24.0 }) { mut v =>
                 v.col("parts", ui.Box { gap: 9.0 }) { mut v =>
                     ledger_row(mut v, "cpu", if reading.cpu_model { "CPU from load" } else { "CPU package" }, power_watts(reading.cpu_w), p)
-                    ledger_row(mut v, "gpu", "GPU sensor", if reading.gpu_w < 0.0 { "Unavailable" } else { power_watts(reading.gpu_w) }, p)
+                    let gpu = if reading.gpu_count > 1 { "GPUs (${reading.gpu_count})" } else { "GPU sensor" }
+                    ledger_row(mut v, "gpu", gpu, if reading.gpu_w < 0.0 { "Unavailable" } else { power_watts(reading.gpu_w) }, p)
                 }
                 v.col("assumptions", ui.Box { gap: 9.0 }) { mut v =>
                     ledger_row(mut v, "other", "Other components", power_watts(settings.other_w), p)
@@ -193,6 +195,9 @@ priv fn draw_power_basis(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
             if reading.source == 3u64 && reading.gpu_w < 0.0 {
                 let warning = label_style(mut v, 12.5, ui.FACE_MEDIUM, p.warn)
                 v.text("warning", "GPU draw is missing. The estimate may be low.", warning)
+            } else if reading.gpu_uncertain {
+                let warning = label_style(mut v, 12.5, ui.FACE_MEDIUM, p.warn)
+                v.text("warning", "GPU readings overlap. Only one is included.", warning)
             }
         }
     }

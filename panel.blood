@@ -19,6 +19,7 @@ priv fn panel_summary(s: UiState) -> str {
     let session = tracked_energy(s.energy.session[power.source])
     let line = "${power_source(power.source)}  ${power_watts(power.watts)}    Session  $session"
     if s.energy.saving { line = "$line    Total  ${tracked_energy(s.energy.lifetime[power.source])}" }
+    if s.energy.retrying { line = "$line  ·  Save pending" }
     "$text\r\n$line"
 }
 

@@ -88,6 +88,31 @@ test "daily retention and power command routing" {
     assert cfg.mode == .Energy && cfg.error.is_empty() && cli_probe_plan(cfg).cpu_metrics
 }
 
+test "offline power stays instantaneous and a transient write failure retains unsaved energy" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let r = empty_hw_report()
+        r.sensors = [SensorInfo { name: "meter", kind: "wall-power", label: "Input", value: "200 W" }]
+        let e = EnergyTracker {}
+        live_energy(mut e, r, 500, true)
+        std.sys.Clock.sleep(std.time.seconds(1))
+        live_energy(mut e, r, 500, true)
+        assert e.current.watts == 200.0 && !e.connected && !e.dirty && e.session[1].seconds == 0.0
+        e.saving = true
+        e.path = "/"
+        let reading = e.current
+        energy_sample(mut e, reading, 0, 1000000000, "2026-03-01")
+        energy_sample(mut e, reading, 1000000000, 1000000000, "2026-03-01")
+        save_energy(mut e)
+        assert e.dirty && e.retrying && e.saving
+        e.path = "/recovered.json"
+        save_energy(mut e)
+        assert !e.dirty && !e.retrying
+        let restored = EnergyTracker {}
+        load_energy(mut restored, e.path)
+        assert restored.lifetime[1].seconds == 1.0 && restored.days.len() == 1
+    }
+}
+
 test "power replay integrates recorded timestamps and rewinds independently of the host clock" {
     let cfg = parse_args(["--ndjson"])
     let r = empty_hw_report()

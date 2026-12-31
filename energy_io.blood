@@ -28,7 +28,13 @@ priv fn meter_reading(path: str, wall: std.time.Timestamp) -> PowerReading needs
     if w >= 0.0 && w <= 20000.0 { PowerReading { source: 1, watts: w } } else { PowerReading {} }
 }
 
-priv fn live_energy(mut e: EnergyTracker, report: HwReport, interval_ms: u64) needs { std.sys.Clock, std.sys.Fs } {
+priv fn live_energy(mut e: EnergyTracker, report: HwReport, interval_ms: u64, offline: bool = false) needs { std.sys.Clock, std.sys.Fs } {
+    if offline {
+        // A static root has neither timestamps nor a live source.
+        e.current = choose_power(report, e.settings)
+        e.connected = false
+        return
+    }
     let wall = std.sys.Clock.wall()
     let now = std.sys.Clock.now()
     let reading = if e.meter { meter_reading(e.meter_path, wall) } else { choose_power(report, e.settings) }
@@ -93,7 +99,8 @@ priv fn save_energy(mut e: EnergyTracker) needs { std.sys.Fs, std.sys.Clock } {
     let data = std.json.encode(EnergyFile {
         version: 1, wall: e.lifetime[1], battery: e.lifetime[2], estimate: e.lifetime[3], days: e.days.clone(),
     })
-    if (try std.sys.Fs.write_atomic(e.path, data)).is_err() { e.saving = false; return }
-    e.dirty = false
+    // Keep tracking and retry at the next checkpoint, plus once on exit.
     e.saved_ns = std.sys.Clock.now()
+    e.retrying = (try std.sys.Fs.write_atomic(e.path, data)).is_err()
+    e.dirty = e.retrying
 }

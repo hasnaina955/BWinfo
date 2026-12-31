@@ -3,6 +3,21 @@
 #include <assert.h>
 #include <math.h>
 
+static void test_wall_source(void) {
+    HwinfoReading_t sample = {0};
+    strcpy_s(sample.szLabelUser, sizeof(sample.szLabelUser), "PSU Input Power");
+    strcpy_s(sample.szLabelOrig, sizeof(sample.szLabelOrig), "GPU Power");
+    strcpy_s(sample.szUnit, sizeof(sample.szUnit), "W");
+    assert(!strcmp(hwinfo_power_kind(&sample, 100, 101), "hwinfo-power"));
+    strcpy_s(sample.szLabelOrig, sizeof(sample.szLabelOrig), "AC Input Power");
+    assert(!strcmp(hwinfo_power_kind(&sample, 100, 110), "wall-power"));
+    assert(!hwinfo_power_kind(&sample, 100, 111));
+    assert(!hwinfo_power_kind(&sample, 100, 99));
+    assert(!hwinfo_power_kind(&sample, 0, 0));
+    strcpy_s(sample.szUnit, sizeof(sample.szUnit), "Wh");
+    assert(!strcmp(hwinfo_power_kind(&sample, 100, 101), "hwinfo-power"));
+}
+
 static void test_json_runs(void) {
     StrBuf text = {0};
     sb_json_str(&text, "a\"b\\c\b\f\n\r\t\x01" "d\xc2\xb0");
@@ -289,6 +304,7 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--test-return")) return 17;
     if (argc == 2 && !strcmp(argv[1], "--test-stall")) { Sleep(30000); return 18; }
     test_json_runs();
+    test_wall_source();
     test_counter_buffer();
     test_gpu_cache();
     test_provider_lifetime();
