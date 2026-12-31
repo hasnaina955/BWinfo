@@ -314,6 +314,37 @@ pub fn parse_mounts_for_dev(mounts_text: str, dev_name: str) -> Vec<str> {
     mounts_for_device(device_mounts(mounts_text, dev_name), dev_name)
 }
 
+/// Match all block devices in one pass, preserving mount order and duplicates.
+/// For each source, invert is_partition_of: trailing digits can follow a
+/// non-digit name directly, or follow a digit-ending name and a 'p' separator.
+priv fn indexed_mounts(text: str, names: Vec<str>) -> Vec<Vec<str>> {
+    let positions: Map<str, u64> = Map.new()
+    let rows: Vec<Vec<str>> = Vec.with_capacity(names.len())
+    for name in names {
+        positions.insert(name.clone(), rows.len())
+        rows.push([])
+    }
+    for item in device_mounts(text, "") {
+        let source = item.source[5..item.source.len()]
+        if positions.lookup(source) is .Some(index) {
+            rows[index].push(item.target.clone())
+        }
+        let end = source.len()
+        while end > 0 && ends_with_digit(source[0..end]) { end -= 1 }
+        if end == 0 || end == source.len() { continue }
+        let stem = source[0..end]
+        if positions.lookup(stem) is .Some(index) {
+            rows[index].push(item.target.clone())
+        }
+        if stem.ends_with("p") && ends_with_digit(stem[0..end - 1]) {
+            if positions.lookup(stem[0..end - 1]) is .Some(index) {
+                rows[index].push(item.target.clone())
+            }
+        }
+    }
+    rows
+}
+
 priv fn ends_with_digit(s: str) -> bool {
     if s.is_empty() {
         return false
@@ -361,24 +392,19 @@ pub struct NetCounters {
 pub fn parse_net_dev(text: str) -> Map<str, NetCounters> {
     let m: Map<str, NetCounters> = Map.new()
     for line in text.lines_views() {
-        let pair = (try line.split_once(":")).ok()
-        match pair {
-            .None => {}
-            .Some(p) => {
-                let name = p.before.trim()
-                if name.is_empty() || name == "Inter-|   Receive" || name == "face" {
-                    continue
-                }
-                let cols = p.after.words_views()
-                // A missing or torn sample must not become a zero baseline for the next interval.
-                if cols.len() < 10 { continue }
-                let .Some(rx_bytes) = (try std.num.parse_u64(cols[0])).ok() else { continue }
-                let .Some(rx_packets) = (try std.num.parse_u64(cols[1])).ok() else { continue }
-                let .Some(tx_bytes) = (try std.num.parse_u64(cols[8])).ok() else { continue }
-                let .Some(tx_packets) = (try std.num.parse_u64(cols[9])).ok() else { continue }
-                m.insert(name, NetCounters { rx_bytes, rx_packets, tx_bytes, tx_packets })
-            }
+        let .Some(colon) = (try line.find(":")).ok() else { continue }
+        let name = line[0..colon].trim_view()
+        if name.is_empty() || name == "Inter-|   Receive" || name == "face" {
+            continue
         }
+        let cols = line[colon + 1..line.len()].words_views()
+        // A missing or torn sample must not become a zero baseline for the next interval.
+        if cols.len() < 10 { continue }
+        let .Some(rx_bytes) = (try std.num.parse_u64(cols[0])).ok() else { continue }
+        let .Some(rx_packets) = (try std.num.parse_u64(cols[1])).ok() else { continue }
+        let .Some(tx_bytes) = (try std.num.parse_u64(cols[8])).ok() else { continue }
+        let .Some(tx_packets) = (try std.num.parse_u64(cols[9])).ok() else { continue }
+        m.insert(name.to_owned(), NetCounters { rx_bytes, rx_packets, tx_bytes, tx_packets })
     }
     m
 }

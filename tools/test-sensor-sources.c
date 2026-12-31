@@ -3,6 +3,118 @@
 #include <assert.h>
 #include <math.h>
 
+static void test_json_runs(void) {
+    StrBuf text = {0};
+    sb_json_str(&text, "a\"b\\c\b\f\n\r\t\x01" "d\xc2\xb0");
+    assert(!text.oom && !strcmp(text.data, "\"a\\\"b\\\\c\\b\\f\\n\\r\\t\\u0001d\xc2\xb0\""));
+    free(text.data);
+}
+
+static DWORD counter_bytes = 128, counter_calls;
+static PDH_STATUS WINAPI fake_read_array(PDH_HCOUNTER handle, DWORD format, DWORD *bytes, DWORD *count,
+                                         PDH_FMT_COUNTERVALUE_ITEM_W *items) {
+    (void)handle;
+    assert(format == PDH_FMT_DOUBLE);
+    ++counter_calls;
+    if (!counter_bytes) return PDH_INVALID_DATA;
+    if (*bytes < counter_bytes) {
+        *bytes = items ? 0 : counter_bytes;
+        return (PDH_STATUS)PDH_MORE_DATA;
+    }
+    *count = 1;
+    items[0].FmtValue.doubleValue = counter_calls;
+    return ERROR_SUCCESS;
+}
+
+static void test_counter_buffer(void) {
+    DWORD count;
+    PDH_FMT_COUNTERVALUE_ITEM_W *items = read_counter_array(fake_read_array, NULL, PDH_FMT_DOUBLE, &count);
+    assert(items && count == 1 && counter_calls == 2 && items->FmtValue.doubleValue == 2);
+    assert(read_counter_array(fake_read_array, NULL, PDH_FMT_DOUBLE, &count) == items);
+    assert(counter_calls == 3 && items->FmtValue.doubleValue == 3);
+    counter_bytes = pdh_capacity + 1;
+    items = read_counter_array(fake_read_array, NULL, PDH_FMT_DOUBLE, &count);
+    assert(items && count == 1 && counter_calls == 6 && items->FmtValue.doubleValue == 6);
+    counter_bytes = 4 * 1024 * 1024 + 1;
+    assert(!read_counter_array(fake_read_array, NULL, PDH_FMT_DOUBLE, &count));
+    counter_bytes = 0;
+    assert(!read_counter_array(fake_read_array, NULL, PDH_FMT_DOUBLE, &count));
+    free(pdh_items);
+    pdh_items = NULL;
+    pdh_capacity = 0;
+}
+
+static int adapter_count = 3, discoveries, discovery_failed, temperatures, adl_stops, nvml_stops;
+static int fake_num(void *ctx, int *count) {
+    assert(ctx == &adl);
+    *count = adapter_count;
+    return 0;
+}
+
+static int fake_info(void *ctx, ADLAdapterInfo_t *rows, int bytes) {
+    assert(ctx == &adl && bytes == (int)sizeof(*rows) * adapter_count);
+    ++discoveries;
+    if (discovery_failed) return -1;
+    for (int i = 0; i < adapter_count; ++i) {
+        rows[i].iPresent = 1;
+        rows[i].iAdapterIndex = i + 10;
+        rows[i].iBusNumber = i / 2;
+    }
+    memcpy(rows[0].strAdapterName, " Radeon ", 8);
+    return 0;
+}
+
+static int fake_temp(void *ctx, int index, int sensor, ADLTemp_t *temp) {
+    assert(ctx == &adl && (index == 10 || index == 12) && sensor == 0);
+    temp->iTemperature = 50000 + ++temperatures * 1000;
+    return 0;
+}
+
+static int fake_adl_stop(void *ctx) { assert(ctx == &adl); ++adl_stops; return 0; }
+static int fake_nvml_stop(void) { ++nvml_stops; return 0; }
+
+static void test_gpu_cache(void) {
+    adl.attempted = 1;
+    adl.ctx = &adl;
+    adl.pNum = fake_num;
+    adl.pInfo = fake_info;
+    adl.pTemp = fake_temp;
+    adl.destroy = fake_adl_stop;
+    nvml.ready = 1;
+    nvml.shutdown = fake_nvml_stop;
+    StrBuf rows = {0};
+    int first = 1;
+    emit_amd_adl_sensors(&rows, &first, 0);
+    assert(discoveries == 1 && temperatures == 2);
+    assert(strstr(rows.data, "\"Radeon Temp\"") && strstr(rows.data, "\"AMD GPU 1 Temp\""));
+    assert(strstr(rows.data, "gpu0/temp") && strstr(rows.data, "gpu1/temp") && strstr(rows.data, "51.0 "));
+    adl.refresh_at = UINT64_MAX;
+    emit_amd_adl_sensors(&rows, &first, 1);
+    assert(discoveries == 1 && temperatures == 4 && strstr(rows.data, "54.0 "));
+    refresh_adl(0, 100);
+    refresh_adl(1, 15099);
+    assert(discoveries == 2);
+    refresh_adl(1, 15100);
+    assert(discoveries == 3);
+    adapter_count = 2;
+    refresh_adl(1, 15101);
+    assert(discoveries == 4 && adl.gpu_count == 1);
+    discovery_failed = 1;
+    size_t len = rows.len;
+    emit_amd_adl_sensors(&rows, &first, 0);
+    assert(!adl.gpu_count && rows.len == len);
+    discovery_failed = 0;
+    emit_amd_adl_sensors(&rows, &first, 1);
+    assert(rows.len > len && discoveries == 6);
+    adapter_count = 129;
+    refresh_adl(1, 15102);
+    assert(!adl.gpu_count && discoveries == 6);
+    stop_gpu_drivers();
+    stop_gpu_drivers();
+    assert(adl_stops == 1 && nvml_stops == 1 && !adl.attempted && !nvml.ready);
+    free(rows.data);
+}
+
 static void test_core_temp(void) {
     CoreTempPrefix data = {0};
     data.cores = 2;
@@ -176,6 +288,9 @@ static void test_provider_lifetime(void) {
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--test-return")) return 17;
     if (argc == 2 && !strcmp(argv[1], "--test-stall")) { Sleep(30000); return 18; }
+    test_json_runs();
+    test_counter_buffer();
+    test_gpu_cache();
     test_provider_lifetime();
     test_provider();
     test_core_delta();

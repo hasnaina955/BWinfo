@@ -228,13 +228,15 @@ uint64_t ui_gpu_render(
     for (uint32_t i = 0; i < nr; i++)
         ui_band_mask_set(masks[!!(runs[i].align & UI_RUN_OVERLAY)], ui_run_band(runs+i));
 
-    uint32_t clear = g->theme_light ? 0xffecececu : 0xff161618u;
-    size_t count = (size_t)g->px_w * g->px_h;
-    for (size_t i = 0; i < count; i++) c->pixels[i] = clear;
-    if (sidebar > 0 && isfinite(sidebar)) {
-        QuadInst rail = { .rect = {0, 0, sidebar, g->height_pt},
-            .fill = ui_f16x4(c->decode[24], c->decode[24], c->decode[26], 1) };
-        draw_quad(c, rail);
+    if (!nq || !quad_clears_canvas(c, qs[0], ui_band_mask_next(masks[0], 0))) {
+        uint32_t clear = g->theme_light ? 0xffecececu : 0xff161618u;
+        size_t count = (size_t)g->px_w * g->px_h;
+        for (size_t i = 0; i < count; i++) c->pixels[i] = clear;
+        if (sidebar > 0 && isfinite(sidebar)) {
+            QuadInst rail = { .rect = {0, 0, sidebar, g->height_pt},
+                .fill = ui_f16x4(c->decode[24], c->decode[24], c->decode[26], 1) };
+            draw_quad(c, rail);
+        }
     }
 
     for (unsigned layer = 0; layer < 2; layer++) {

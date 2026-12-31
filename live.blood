@@ -67,11 +67,13 @@ pub fn live_sample(root: str, now_ns: u64) -> LiveSample needs { std.sys.Fs } {
 }
 
 priv fn sample_selected(root: str, now_ns: u64, plan: ProbePlan) -> LiveSample needs { std.sys.Fs } {
+    // The parsers borrow their input. Avoid copying entire proc files just
+    // to remove a final newline on every refresh.
     LiveSample {
         time_ns: now_ns,
-        processors: if plan.cpu_metrics { cpu_ticks(read_trimmed(join_root(root, "/proc/stat"))) } else { Map.new() },
-        disks: if plan.disk_rates { disk_ticks(read_trimmed(join_root(root, "/proc/diskstats"))) } else { Map.new() },
-        network: if plan.sections.show_net || plan.net_metrics { parse_net_dev(read_trimmed(join_root(root, "/proc/net/dev"))) } else { Map.new() },
+        processors: if plan.cpu_metrics { cpu_ticks(read_optional_text(join_root(root, "/proc/stat")).trim_view()) } else { Map.new() },
+        disks: if plan.disk_rates { disk_ticks(read_optional_text(join_root(root, "/proc/diskstats")).trim_view()) } else { Map.new() },
+        network: if plan.sections.show_net || plan.net_metrics { parse_net_dev(read_optional_text(join_root(root, "/proc/net/dev")).trim_view()) } else { Map.new() },
     }
 }
 

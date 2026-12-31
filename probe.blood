@@ -9,9 +9,12 @@ priv fn join_root(root: str, path: str) -> str {
     }
 }
 
+priv fn read_optional_text(path: str) -> str needs { std.sys.Fs } {
+    (try std.sys.Fs.read_text(path)).ok() ?? ""
+}
+
 priv fn read_trimmed(path: str) -> str needs { std.sys.Fs } {
-    let raw = (try std.sys.Fs.read_text(path)).ok() ?? ""
-    raw.trim()
+    read_optional_text(path).trim()
 }
 
 priv fn list_sorted_names(dir: str) -> Vec<str> needs { std.sys.Fs } {
@@ -114,8 +117,9 @@ priv fn disk_rows(root: str, include_loop: bool, details: bool) -> Vec<DiskInfo>
     let mounts_text = if details { read_trimmed(join_root(root, "/proc/mounts")) } else { "" }
     // Share a parsed table across drives. The single-device path can filter
     // unrelated rows before decoding their mount paths.
-    let mount_table: Vec<DeviceMount> = if names.len() > 1 { device_mounts(mounts_text, "") } else { [] }
-    for name in names {
+    let mount_table = if details && names.len() > 1 { indexed_mounts(mounts_text, names) } else { [] }
+    for i in 0u64..names.len() {
+        let .Some(name) = names.get_view(i) else { continue }
         if !include_loop && name.starts_with("loop") {
             continue
         }
@@ -126,7 +130,7 @@ priv fn disk_rows(root: str, include_loop: bool, details: bool) -> Vec<DiskInfo>
             let ram = name.starts_with("ram") || name.starts_with("zram")
             let kind = if ram && read_trimmed("$dev_dir/partition").is_empty() { "RAM" } else { "" }
             out.push(DiskInfo {
-                name: name.clone(), kind, size_bytes: 0, rotational: false, removable: false,
+                name: name.to_owned(), kind, size_bytes: 0, rotational: false, removable: false,
                 vendor: "", model: "", mounts: [],
             })
             continue
@@ -142,9 +146,9 @@ priv fn disk_rows(root: str, include_loop: bool, details: bool) -> Vec<DiskInfo>
         let kind = if !read_trimmed("$dev_dir/partition").is_empty() { "Partition" }
             else { classify_disk(name, rotational) }
         let mounts = if names.len() == 1 { parse_mounts_for_dev(mounts_text, name) }
-            else { mounts_for_device(mount_table, name) }
+            else { std.mem.take(mut mount_table[i]) }
         out.push(DiskInfo {
-            name: name.clone(),
+            name: name.to_owned(),
             kind,
             size_bytes,
             rotational,
@@ -163,7 +167,7 @@ pub fn probe_network(root: str) -> Vec<NetInfo> needs { std.sys.Fs } {
 }
 
 priv fn network_rows(root: str, details: bool) -> Vec<NetInfo> needs { std.sys.Fs } {
-    network_with_counters(root, parse_net_dev(read_trimmed(join_root(root, "/proc/net/dev"))), details)
+    network_with_counters(root, parse_net_dev(read_optional_text(join_root(root, "/proc/net/dev")).trim_view()), details)
 }
 
 priv fn network_with_counters(root: str, counters: Map<str, NetCounters>, details: bool) -> Vec<NetInfo> needs { std.sys.Fs } {

@@ -34,10 +34,14 @@ priv fn parse_rule(spec: str, above: bool) -> Option<SensorRule> {
 
 priv fn sensor_warning(s: SensorInfo, cfg: CliConfig) -> str {
     if heat_warning(s, cfg.temp_limit) { return "${cfg.temp_limit} °C" }
+    let parsed: Option<f64> = .None
     for rule in cfg.rules {
         if s.kind != rule.kind || (!rule.source.is_empty() && s.name != rule.source) { continue }
-        let end = std.text.skip_bytes(s.value, 0) { b => (b >= 48 && b <= 57) || b == 46 || b == 45 || b == 43 }
-        let .Some(value) = (try std.num.parse_f64(s.value[0..end])).ok() else { continue }
+        if parsed.is_none() {
+            let end = std.text.skip_bytes(s.value, 0) { b => (b >= 48 && b <= 57) || b == 46 || b == 45 || b == 43 }
+            parsed = (try std.num.parse_f64(s.value[0..end])).ok()
+        }
+        let .Some(value) = parsed else { return "" }
         if (rule.above && value > rule.limit) || (!rule.above && value < rule.limit) {
             return rule.display.clone()
         }
@@ -100,14 +104,15 @@ priv fn notify_alerts(alerts: Vec<MonitorAlert>, mut previous: Set<str>, timesta
     previous = active
 }
 
+priv fn render_ndjson(payload: str, sample: u64, timestamp: str, alerts: Vec<MonitorAlert>) -> str {
+    let warnings = std.json.encode(alerts)
+    "{\"timestamp\":\"$timestamp\",\"sample\":$sample,\"alerts\":$warnings,\"report\":$payload}\n"
+}
+
 priv fn monitor_output(report: HwReport, cfg: CliConfig, sample: u64, timestamp: str, alerts: Vec<MonitorAlert>) -> str {
     match cfg.mode {
         .Csv => render_csv(report, cfg, sample, timestamp),
-        .Ndjson => {
-            let payload = std.json.encode(report)
-            let warnings = std.json.encode(alerts)
-            "{\"timestamp\":\"$timestamp\",\"sample\":$sample,\"alerts\":$warnings,\"report\":$payload}\n"
-        }
+        .Ndjson => render_ndjson(std.json.encode(report), sample, timestamp, alerts),
         .Html => render_html(report, cfg.opts, timestamp),
         .Xml => render_xml(report),
         _ => {
@@ -137,6 +142,8 @@ priv fn run_monitor(cfg: CliConfig, move report: HwReport, windows: bool, plan: 
             notify_alerts(alerts, mut active, timestamp)
         }
 
+        // --ndjson and --publish use the same compact report for this sample.
+        let snapshot = if cfg.publish_path.is_empty() { "" } else { std.json.encode(report) }
         let output = if cfg.mode == .Diff {
             let .Some(raw) = (try std.sys.Fs.read_text(cfg.baseline_path)).ok() else {
                 return write_cli_error("unable to read ${cfg.baseline_path}")
@@ -145,12 +152,13 @@ priv fn run_monitor(cfg: CliConfig, move report: HwReport, windows: bool, plan: 
                 return write_cli_error("expected a bwinfo --json snapshot in ${cfg.baseline_path}")
             }
             diff_hardware(before, report, cfg.opts)
+        } else if cfg.mode == .Ndjson && !cfg.publish_path.is_empty() {
+            render_ndjson(snapshot, sample, timestamp, alerts)
         } else {
             monitor_output(report, cfg, sample, timestamp, alerts)
         }
         if !cfg.publish_path.is_empty() {
             // A reader opening the path always sees either the old or the new complete report.
-            let snapshot = std.json.encode(report)
             if (try std.sys.Fs.write_atomic(cfg.publish_path, snapshot)).is_err() {
                 std.sys.Stdio.eprintln("bwinfo: could not publish ${cfg.publish_path}")
                 return 1

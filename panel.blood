@@ -17,29 +17,60 @@ priv fn panel_summary(s: UiState) -> str {
     text
 }
 
-priv fn panel_cell(text: str) -> str {
-    text.replace("\t", " ").replace("\r", " ").replace("\n", " ")
+priv fn panel_cell(mut out: std.bytes.Bytes, text: str) {
+    if text.contains("\t") || text.contains("\r") || text.contains("\n") {
+        out.push_str(text.replace("\t", " ").replace("\r", " ").replace("\n", " "))
+    } else {
+        out.push_str(text)
+    }
 }
 
-priv fn panel_body(s: UiState, inventory: bool) -> str {
+// Compare ASCII letters without allocating lowercase copies of every field.
+// Other UTF-8 sequences match exactly, including degree signs and device names.
+priv fn panel_find(field: str, query: str) -> bool {
+    if query.len() > field.len() { return false }
+    for start in 0u64..(field.len() - query.len() + 1) {
+        let i = 0u64
+        while i < query.len() {
+            let a = field.byte(start + i)
+            let b = query.byte(i)
+            let x = if a >= 65 && a <= 90 { a + 32 } else { a }
+            let y = if b >= 65 && b <= 90 { b + 32 } else { b }
+            if x != y { break }
+            i += 1
+        }
+        if i == query.len() { return true }
+    }
+    false
+}
+
+priv fn panel_body(s: UiState, inventory: bool, query: str) -> std.bytes.Bytes {
     if inventory {
         let cfg = parse_args(["--no-color"])
-        return render_report(s.report, cfg.opts).replace("\n", "\r\n")
+        return ui.engine.shell_bytes(render_report(s.report, cfg.opts).replace("\n", "\r\n"))
     }
     // One tab-separated representation for the native table and clipboard.
-    let out = std.text.Builder.from_str("Sensor\tCurrent\tMinimum\tPeak\tAverage\r\n")
+    let out = std.bytes.Bytes.with_capacity(64u64 + std.num.min(s.report.sensors.len(), 4096u64) * 64u64)
+    out.push_str("Sensor\tCurrent\tMinimum\tPeak\tAverage\r\n")
     for sn in s.report.sensors {
         if sn.kind.ends_with("-info") { continue }
-        let label = if sn.label.is_empty() { sn.name.clone() } else { sn.label.clone() }
-        out.push_str("${panel_cell(label)}\t${panel_cell(sn.value)}")
+        if !query.is_empty() && !panel_find(sn.label, query) && !panel_find(sn.kind, query) && !panel_find(sn.name, query) { continue }
+        if sn.label.is_empty() { panel_cell(mut out, sn.name) } else { panel_cell(mut out, sn.label) }
+        out.push_byte(9)
+        panel_cell(mut out, sn.value)
         if s.sensor_stats.get_view(sensor_id(sn)) is .Some(stat) {
-            out.push_str("\t${stat_value(sn.kind, stat.min_v)}\t${stat_value(sn.kind, stat.max_v)}\t${stat_value(sn.kind, stat.mean)}")
+            out.push_byte(9)
+            out.push_str(stat_value(sn.kind, stat.min_v))
+            out.push_byte(9)
+            out.push_str(stat_value(sn.kind, stat.max_v))
+            out.push_byte(9)
+            out.push_str(stat_value(sn.kind, stat.mean))
         } else {
             out.push_str("\t—\t—\t—")
         }
         out.push_str("\r\n")
     }
-    out.finish()
+    out
 }
 
 priv fn run_windows_panel(mut state: UiState, hidden: bool) -> u8 needs { WinProbe, std.sys.Clock } {
@@ -47,6 +78,8 @@ priv fn run_windows_panel(mut state: UiState, hidden: bool) -> u8 needs { WinPro
     defer WinProbe.panel_close()
     if !state.starting { record_readings(mut state) }
     let inventory = false
+    let query = ""
+    let changed = true
     let visible = !hidden
     let signal = true
     let first_data = true
@@ -64,41 +97,52 @@ priv fn run_windows_panel(mut state: UiState, hidden: bool) -> u8 needs { WinPro
         if state.starting && WinProbe.inventory_ready() != 0 {
             finish_inventory(mut state, probe_windows())
             last = std.sys.Clock.now()
+            changed = true
         }
-        let summary = ui.engine.shell_bytes(if state.starting { "BWinfo   Reading hardware and sensors…" } else { panel_summary(state) })
-        let body = ui.engine.shell_bytes(if !visible { "" }
-            else if !state.starting { panel_body(state, inventory) }
-            else if has_core_inventory(state) { "${state.report.cpu.model}\r\n${early_summary(state.report)}\r\n\r\nScanning devices and sensors…" }
-            else { "" })
-        let flags = if !state.auto_refresh { 8u64 } else { 0u64 }
-        if !state.starting && !inventory { flags += 16u64 }
-        for i in 0u64..3u64 {
-            if state.above[i] { flags += [1u64, 2u64, 4u64][i] }
-        }
-        let title = ui.engine.shell_bytes(if !state.starting && state.interval_ms != last_interval {
-            "BWinfo  /  Sensor panel    ·    ${state.report.cpu.model}    ·    ${interval_label(state.interval_ms)}"
-        } else { "" })
-        if !state.starting { last_interval = state.interval_ms }
-        WinProbe.panel_show(title.view_of(), summary.view_of(), body.view_of(), flags)
-        if first_data && visible && has_core_inventory(state) {
-            WinProbe.signal_first()
-            first_data = false
-        }
-        if signal && visible && inventory_populated(state) {
-            WinProbe.signal_ready()
-            signal = false
+        if changed {
+            let summary = ui.engine.shell_bytes(if state.starting { "BWinfo   Reading hardware and sensors…" } else { panel_summary(state) })
+            let body = if !visible { std.bytes.Bytes.new() }
+                else if !state.starting { panel_body(state, inventory, query) }
+                else if has_core_inventory(state) { ui.engine.shell_bytes("${state.report.cpu.model}\r\n${early_summary(state.report)}\r\n\r\nScanning devices and sensors…") }
+                else { std.bytes.Bytes.new() }
+            let flags = if !state.auto_refresh { 8u64 } else { 0u64 }
+            if !state.starting && !inventory { flags += 16u64 }
+            for i in 0u64..3u64 {
+                if state.above[i] { flags += [1u64, 2u64, 4u64][i] }
+            }
+            let title = ui.engine.shell_bytes(if !state.starting && state.interval_ms != last_interval {
+                "BWinfo  /  Sensor panel    ·    ${state.report.cpu.model}    ·    ${interval_label(state.interval_ms)}"
+            } else { "" })
+            if !state.starting { last_interval = state.interval_ms }
+            WinProbe.panel_show(title.view_of(), summary.view_of(), body.view_of(), flags)
+            if first_data && visible && has_core_inventory(state) {
+                WinProbe.signal_first()
+                first_data = false
+            }
+            if signal && visible && inventory_populated(state) {
+                WinProbe.signal_ready()
+                signal = false
+            }
+            changed = false
         }
         let elapsed = (std.num.max(last, std.sys.Clock.now()) - last) / 1000000
         let wait = if state.starting { 25u64 } else if state.auto_refresh { state.interval_ms - std.num.min(elapsed, state.interval_ms) } else { 60000u64 }
         if visible && status != 0 { wait = std.num.min(wait, if provider_action(status) == 2 || status == 4 { 500u64 } else { 3000u64 }) }
         let event = WinProbe.panel_poll(wait)
+        changed = !visible && event < 256
         visible = event < 256
         let action = event % 256
         if action == 1 { break }
+        if action != 0 && action != 10 { changed = true }
         if action == 2 { handle_ui(mut state, .ToggleAuto) }
         if action == 4 { handle_ui(mut state, .CycleInterval) }
         if action == 5 { inventory = !inventory }
         if action == 10 { state.provider_action = provider_action(state.provider_state) }
+        if action == 11 {
+            let buf = Vec.filled<u8>(512, 0u8)
+            let n = WinProbe.panel_query(mut buf.items.slice_mut(0, 512))
+            if n <= 512 { query = ((try std.text.from_utf8_slice(buf.view_of()[0..n])).ok() ?? "").trim() }
+        }
         if state.starting { continue }
         if action == 6 { handle_ui(mut state, .ResetSession) }
         let now = std.sys.Clock.now()
@@ -109,6 +153,7 @@ priv fn run_windows_panel(mut state: UiState, hidden: bool) -> u8 needs { WinPro
         } else if state.auto_refresh && now >= last && now - last >= state.interval_ms * 1000000 {
             refresh_windows(mut state.report)
             record_readings(mut state)
+            changed = true
             last = now
         }
     }
@@ -126,8 +171,16 @@ test "tray panel shares dashboard telemetry and rejects incompatible inputs" {
     s.report.sensors[0].value = "90.5 °C"
     record_readings(mut s)
     assert panel_summary(s).contains("Alerts 1")
-    assert panel_body(s, false) == "Sensor\tCurrent\tMinimum\tPeak\tAverage\r\nPackage\t90.5 °C\t90.5\t96.5\t93.5\r\n"
-    assert panel_cell("CPU\tDie\r\nA") == "CPU Die  A"
+    let header = "Sensor\tCurrent\tMinimum\tPeak\tAverage\r\n"
+    for query in ["", "pacK", "ThermAL", "PKG"] {
+        assert ((try panel_body(s, false, query).to_str()).ok() ?? "") == "${header}Package\t90.5 °C\t90.5\t96.5\t93.5\r\n"
+    }
+    assert ((try panel_body(s, false, "missing").to_str()).ok() ?? "") == header
+    let cell = std.bytes.Bytes.new()
+    panel_cell(mut cell, "CPU\tDie\r\nA")
+    assert ((try cell.to_str()).ok() ?? "") == "CPU Die  A"
+    assert panel_find("温度 GPU", "度 gpu") && !panel_find("温度", "GPU")
+    assert panel_summary(s).contains("Alerts 1")
 }
 
 test "advanced sensors require an explicit start and never stop an external publisher" {

@@ -93,6 +93,73 @@ test "Linux graphics, battery, frequency and hwmon sensors use kernel units" {
     }
 }
 
+test "hwmon labels are shared within a channel and rediscovered every refresh" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let dir = "/vm/sys/class/hwmon/hwmon0"
+        write_mock("$dir/name", "amdgpu")?
+        write_mock("$dir/freq1_input", "123000000")?
+        write_mock("$dir/freq1_label", "  \n")?
+        write_mock("$dir/power1_input", "13000000")?
+        write_mock("$dir/power1_cap", "60000000")?
+        write_mock("$dir/power1_average", "12000000")?
+        write_mock("$dir/power1_label", " Board \n")?
+        write_mock("$dir/temp10_input", "23000")?
+        write_mock("$dir/temp10_label_extra", "ignored")?
+        write_mock("$dir/temp1_crit", "95000")?
+        write_mock("$dir/temp1_input", "32000")?
+        write_mock("$dir/temp1_label", "Core 1")?
+        let report = probe_all("/vm/", false)
+        assert report.sensors.len() == 7
+        assert report.sensors[0].label == "amdgpu Core"
+        assert report.sensors[1].label == "amdgpu Board average"
+        assert report.sensors[2].label == "amdgpu Board limit"
+        assert report.sensors[3].label == "amdgpu Board"
+        assert report.sensors[4].label == "amdgpu temp10"
+        assert report.sensors[5].label == "amdgpu Core 1 critical"
+        assert report.sensors[6].label == "amdgpu Core 1"
+        let prev = live_sample("/vm", 0)
+        write_mock("$dir/temp10_label", "Edge")?
+        write_mock("$dir/temp1_label", "Junction")?
+        write_mock("$dir/temp1_input", "invalid")?
+        write_mock("/vm/sys/class/hwmon/hwmon1/temp1_input", "44000")?
+        refresh_monitored(mut report, "/vm", mut prev, 1000000000)
+        assert report.sensors.len() == 7
+        assert report.sensors[4].label == "amdgpu Edge"
+        assert report.sensors[5].label == "amdgpu Junction critical"
+        assert report.sensors[6].label == "temp1"
+        assert report.sensors[6].value == "44.0 °C"
+    }
+}
+
+test "indexed mounts match the single-device parser across overlapping names" {
+    provide { std.sys.MemFs } {
+        let mounts = "/dev/sda1 /first ext4 rw\n/dev/sda /whole ext4 rw\n/dev/sda10 /next\\040mount xfs rw\n/dev/sda1 /first ext4 rw\n/dev/sdaa1 /other ext4 rw\n/dev/nvme0n1p12 /fast ext4 rw\n/dev/nvme0n11 /different ext4 rw\n/dev/loop0 /image iso9660 ro\n/dev/dm-0p1 /mapped xfs rw\n/dev/mmcblk0p /invalid xfs rw\n/dev/磁盘3 /data xfs rw\nproc /proc proc rw\n/dev/sda2\n"
+        let names = ["sda", "sda1", "sda10", "sdaa", "loop0", "nvme0n1", "nvme0n1p", "nvme0n1p12", "dm-0", "mmcblk0", "磁盘"]
+        for name in names { write_mock("/vm/sys/class/block/$name/size", "1024")? }
+        write_mock("/vm/proc/mounts", mounts)?
+        for include_loop in [false, true] {
+            let disks = probe_disks("/vm", include_loop)
+            assert disks.len() == (if include_loop { names.len() } else { names.len() - 1 })
+            for disk in disks {
+                assert include_loop || disk.name != "loop0"
+                assert disk.mounts == parse_mounts_for_dev(mounts, disk.name)
+            }
+        }
+    }
+}
+
+test "counter views preserve whitespace and ignore torn network samples" {
+    provide { std.sys.MemFs } {
+        write_mock("/vm/proc/stat", "  cpu 10 0 5 80\n")?
+        write_mock("/vm/proc/diskstats", "\t8 0 sda 1 0 10 0 1 0 20 0 0 30 0\n")?
+        write_mock("/vm/proc/net/dev", "\t eth0 : 8 1 0 0 0 0 0 0 9 1\neth1: 0 0 0\neth2: 1 0 0 0 0 0 0 0 bad 1\n")?
+        let sample = live_sample("/vm", 0)
+        assert sample.processors.contains("cpu")
+        assert sample.disks.contains("sda")
+        assert sample.network.len() == 1 && sample.network.contains("eth0")
+    }
+}
+
 test "memory reports distinguish zero available from missing fields and unescape mounts" {
     let exhausted = parse_meminfo("MemTotal: 100 kB\nMemFree: 15 kB\nMemAvailable: 0 kB\nCached: 30 kB\n")
     assert exhausted.available_kb == 0

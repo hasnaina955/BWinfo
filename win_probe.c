@@ -66,8 +66,13 @@ static void sb_str(StrBuf *sb, const char *s) {
 static void sb_json_str(StrBuf *sb, const char *s) {
     sb_raw(sb, "\"", 1);
     if (s) {
-        for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-            unsigned char c = *p;
+        const unsigned char *p = (const unsigned char *)s;
+        while (*p) {
+            const unsigned char *start = p;
+            while (*p >= 0x20 && *p != '"' && *p != '\\') ++p;
+            if (p != start) sb_raw(sb, (const char *)start, (size_t)(p - start));
+            if (!*p) break;
+            unsigned char c = *p++;
             if (c == '"') sb_raw(sb, "\\\"", 2);
             else if (c == '\\') sb_raw(sb, "\\\\", 2);
             else if (c == '\b') sb_raw(sb, "\\b", 2);
@@ -79,8 +84,6 @@ static void sb_json_str(StrBuf *sb, const char *s) {
                 char esc[8];
                 snprintf(esc, sizeof(esc), "\\u%04x", (unsigned)c);
                 sb_raw(sb, esc, 6);
-            } else {
-                sb_raw(sb, (const char *)p, 1);
             }
         }
     }
@@ -625,7 +628,9 @@ static void emit_network(StrBuf *sb) {
         free(addrs);
         addrs = (IP_ADAPTER_ADDRESSES *)malloc(buflen);
         if (!addrs) { rc = ERROR_OUTOFMEMORY; break; }
-        rc = GetAdaptersAddresses(AF_UNSPEC, 0, NULL, addrs, &buflen);
+        // Only adapter metadata is consumed. Skip per-address linked lists.
+        rc = GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_UNICAST | GAA_FLAG_SKIP_ANYCAST |
+                                  GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER, NULL, addrs, &buflen);
     }
 
     sb_str(sb, ",\"network\":[");
@@ -1016,35 +1021,68 @@ static Metric metrics[] = {
     {L"\\Network Interface(*)\\Bytes Sent/sec", "net-tx", "Transmit", " MiB/s", 1048576.0, NULL},
 };
 
+// PDH writes the names and values into caller-owned memory. Consume all
+// entries before reading the next counter. Only the joined sampler uses it.
+static PDH_FMT_COUNTERVALUE_ITEM_W *pdh_items;
+static DWORD pdh_capacity;
+
+typedef PDH_STATUS (WINAPI *ReadCounterFn)(PDH_HCOUNTER, DWORD, DWORD *, DWORD *, PDH_FMT_COUNTERVALUE_ITEM_W *);
+
+static PDH_FMT_COUNTERVALUE_ITEM_W *read_counter_array(ReadCounterFn read_array, PDH_HCOUNTER counter,
+                                                        DWORD format, DWORD *count) {
+    *count = 0;
+    DWORD bytes = pdh_capacity;
+    PDH_STATUS status = read_array(counter, format, &bytes, count, pdh_items);
+    if (status == ERROR_SUCCESS) return pdh_items;
+    if (status != (PDH_STATUS)PDH_MORE_DATA) return NULL;
+    // A too-small nonzero buffer need not report the required size. Measure
+    // again only when the instance set has outgrown the shared buffer.
+    if (pdh_capacity) {
+        bytes = 0;
+        if (read_array(counter, format, &bytes, count, NULL) != (PDH_STATUS)PDH_MORE_DATA)
+            return NULL;
+    }
+    if (!bytes || bytes > 4 * 1024 * 1024) return NULL;
+    if (bytes > pdh_capacity) {
+        DWORD capacity = bytes < 4096 ? 4096 : bytes;
+        PDH_FMT_COUNTERVALUE_ITEM_W *items = realloc(pdh_items, capacity);
+        if (!items) return NULL;
+        pdh_items = items;
+        pdh_capacity = capacity;
+    }
+    bytes = pdh_capacity;
+    return read_array(counter, format, &bytes, count, pdh_items) == ERROR_SUCCESS
+        ? pdh_items : NULL;
+}
+
+static PDH_FMT_COUNTERVALUE_ITEM_W *read_counter_items(PDH_HCOUNTER counter, DWORD format, DWORD *count) {
+    return read_counter_array(PdhGetFormattedCounterArrayW, counter, format, count);
+}
+
 static void emit_metric(StrBuf *sb, int *first, const Metric *metric) {
     if (!metric->handle) return;
-    DWORD size = 0, count = 0;
-    if (PdhGetFormattedCounterArrayW(metric->handle, PDH_FMT_DOUBLE, &size, &count, NULL) != (PDH_STATUS)PDH_MORE_DATA ||
-        size == 0 || size > 4 * 1024 * 1024) return;
-    PDH_FMT_COUNTERVALUE_ITEM_W *items = malloc(size);
+    DWORD count;
+    PDH_FMT_COUNTERVALUE_ITEM_W *items = read_counter_items(metric->handle, PDH_FMT_DOUBLE, &count);
     if (!items) return;
-    if (PdhGetFormattedCounterArrayW(metric->handle, PDH_FMT_DOUBLE, &size, &count, items) == ERROR_SUCCESS) {
-        for (DWORD i = 0; i < count; i++) {
-            const PDH_FMT_COUNTERVALUE *reading = &items[i].FmtValue;
-            if (reading->CStatus != PDH_CSTATUS_VALID_DATA && reading->CStatus != PDH_CSTATUS_NEW_DATA) continue;
-            if (!items[i].szName || wcsstr(items[i].szName, L"_Total") || !(reading->doubleValue >= 0.0)) continue;
-            char instance[512], name[544], label[544], value[64];
-            wide_to_utf8(items[i].szName, instance, sizeof(instance));
-            if (!instance[0]) continue;
-            // Match the device names used in inventory and the per-core chart.
-            if (!strcmp(metric->kind, "cpu-core-load") || !strcmp(metric->kind, "cpu-clock")) {
-                snprintf(name, sizeof(name), "cpu%s", instance);
-            } else if (!strncmp(metric->kind, "disk-", 5) && instance[0] >= '0' && instance[0] <= '9') {
-                snprintf(name, sizeof(name), "PhysicalDrive%lu", strtoul(instance, NULL, 10));
-            } else {
-                snprintf(name, sizeof(name), "%s/%s", metric->kind, instance);
-            }
-            snprintf(label, sizeof(label), "%s %s", metric->description, instance);
-            snprintf(value, sizeof(value), "%.1f%s", reading->doubleValue / metric->divisor, metric->unit);
-            emit_sensor_item(sb, first, name, metric->kind, label, value);
+    for (DWORD i = 0; i < count; i++) {
+        const PDH_FMT_COUNTERVALUE *reading = &items[i].FmtValue;
+        if (reading->CStatus != PDH_CSTATUS_VALID_DATA && reading->CStatus != PDH_CSTATUS_NEW_DATA) continue;
+        if (!items[i].szName || wcsstr(items[i].szName, L"_Total") || !(reading->doubleValue >= 0.0)) continue;
+        char instance[512], name[544], label[544], value[64];
+        wide_to_utf8(items[i].szName, instance, sizeof(instance));
+        if (!instance[0]) continue;
+        // Match the device names used in inventory and the per-core chart.
+        if (!strcmp(metric->kind, "cpu-core-load") || !strcmp(metric->kind, "cpu-clock")) {
+            snprintf(name, sizeof(name), "cpu%s", instance);
+        } else if (!strncmp(metric->kind, "disk-", 5) && instance[0] >= '0' && instance[0] <= '9') {
+            snprintf(name, sizeof(name), "PhysicalDrive%lu", strtoul(instance, NULL, 10));
+        } else {
+            snprintf(name, sizeof(name), "%s/%s", metric->kind, instance);
         }
+        snprintf(label, sizeof(label), "%s %s", metric->description, instance);
+        snprintf(value, sizeof(value), "%.1f%s", reading->doubleValue / metric->divisor, metric->unit);
+        emit_sensor_item(sb, first, name, metric->kind, label, value);
     }
-    free(items);
 }
 
 static int read_nvme_health(DWORD index, uint8_t log[512]) {
@@ -1204,128 +1242,154 @@ static void *adl_malloc(int sz) {
     return malloc((size_t)(sz > 0 ? sz : 1));
 }
 
-static void emit_amd_adl_sensors(StrBuf *sb, int *first) {
-    static int init_done = 0;
-    static void *ctx = NULL;
-    static ADL2_Adapter_Num_Fn pNum = NULL;
-    static ADL2_Adapter_Info_Fn pInfo = NULL;
-    static ADL2_OD5_Temp_Fn pTemp = NULL;
-    static ADL2_OD5_Fan_Fn pFan = NULL;
-    static ADL2_OD5_Act_Fn pAct = NULL;
-    static ADL2_OD6_Pwr_Fn pPwr = NULL;
+typedef struct {
+    int index;
+    char name[256];
+} AdlGpu;
 
-    if (!init_done) {
-        init_done = 1;
-        HMODULE mod = LoadLibraryW(L"atiadlxx.dll");
-        if (mod) {
-            ADL2_Main_Control_Create_Fn pCreate = (ADL2_Main_Control_Create_Fn)GetProcAddress(mod, "ADL2_Main_Control_Create");
-            pNum = (ADL2_Adapter_Num_Fn)GetProcAddress(mod, "ADL2_Adapter_NumberOfAdapters_Get");
-            pInfo = (ADL2_Adapter_Info_Fn)GetProcAddress(mod, "ADL2_Adapter_AdapterInfo_Get");
-            pTemp = (ADL2_OD5_Temp_Fn)GetProcAddress(mod, "ADL2_Overdrive5_Temperature_Get");
-            pFan = (ADL2_OD5_Fan_Fn)GetProcAddress(mod, "ADL2_Overdrive5_FanSpeed_Get");
-            pAct = (ADL2_OD5_Act_Fn)GetProcAddress(mod, "ADL2_Overdrive5_CurrentActivity_Get");
-            pPwr = (ADL2_OD6_Pwr_Fn)GetProcAddress(mod, "ADL2_Overdrive6_CurrentPower_Get");
-            if (pCreate && pNum && pInfo) {
-                if (pCreate(adl_malloc, 1, &ctx) != 0) ctx = NULL;
-            }
-        }
-    }
-    if (!ctx || !pNum || !pInfo) return;
+// The inventory producer owns the drivers until join_inventory(). Thereafter
+// only the sampling thread can refresh the topology, read sensors or stop.
+static struct {
+    HMODULE module;
+    int attempted;
+    void *ctx;
+    int (*destroy)(void *);
+    ADL2_Adapter_Num_Fn pNum;
+    ADL2_Adapter_Info_Fn pInfo;
+    ADL2_OD5_Temp_Fn pTemp;
+    ADL2_OD5_Fan_Fn pFan;
+    ADL2_OD5_Act_Fn pAct;
+    ADL2_OD6_Pwr_Fn pPwr;
+    int adapter_count;
+    int gpu_count;
+    AdlGpu gpus[32];
+    ULONGLONG refresh_at;
+} adl;
 
+static void start_adl(void) {
+    adl.attempted = 1;
+    HMODULE mod = adl.module = LoadLibraryW(L"atiadlxx.dll");
+    if (!mod) return;
+    ADL2_Main_Control_Create_Fn create = (ADL2_Main_Control_Create_Fn)GetProcAddress(mod, "ADL2_Main_Control_Create");
+    adl.destroy = (int (*)(void *))GetProcAddress(mod, "ADL2_Main_Control_Destroy");
+    adl.pNum = (ADL2_Adapter_Num_Fn)GetProcAddress(mod, "ADL2_Adapter_NumberOfAdapters_Get");
+    adl.pInfo = (ADL2_Adapter_Info_Fn)GetProcAddress(mod, "ADL2_Adapter_AdapterInfo_Get");
+    adl.pTemp = (ADL2_OD5_Temp_Fn)GetProcAddress(mod, "ADL2_Overdrive5_Temperature_Get");
+    adl.pFan = (ADL2_OD5_Fan_Fn)GetProcAddress(mod, "ADL2_Overdrive5_FanSpeed_Get");
+    adl.pAct = (ADL2_OD5_Act_Fn)GetProcAddress(mod, "ADL2_Overdrive5_CurrentActivity_Get");
+    adl.pPwr = (ADL2_OD6_Pwr_Fn)GetProcAddress(mod, "ADL2_Overdrive6_CurrentPower_Get");
+    if (create && adl.destroy && adl.pNum && adl.pInfo && create(adl_malloc, 1, &adl.ctx) != 0)
+        adl.ctx = NULL;
+}
+
+static void refresh_adl(int live, ULONGLONG now) {
     int count = 0;
-    if (pNum(ctx, &count) != 0 || count <= 0 || count > 128) return;
-    ADLAdapterInfo_t *arr = (ADLAdapterInfo_t *)calloc((size_t)count, sizeof(ADLAdapterInfo_t));
+    if (adl.pNum(adl.ctx, &count) != 0 || count <= 0 || count > 128) {
+        adl.gpu_count = 0;
+        return;
+    }
+    // Adapter names and bus mapping are inventory. Recheck same-size changes
+    // periodically and always on rescan. Never retain a failed discovery.
+    if (live && adl.gpu_count && count == adl.adapter_count && now < adl.refresh_at) return;
+    adl.gpu_count = 0;
+    ADLAdapterInfo_t *arr = calloc((size_t)count, sizeof(*arr));
     if (!arr) return;
-    if (pInfo(ctx, arr, count * (int)sizeof(ADLAdapterInfo_t)) == 0) {
-        int seen_bus[32];
-        int nseen = 0;
-        int gpu_num = 0;
-        for (int i = 0; i < count; i++) {
+    if (adl.pInfo(adl.ctx, arr, count * (int)sizeof(*arr)) == 0) {
+        int seen_bus[ARRAYSIZE(adl.gpus)];
+        for (int i = 0; i < count && adl.gpu_count < (int)ARRAYSIZE(adl.gpus); i++) {
             if (!arr[i].iPresent) continue;
-            int dup = 0;
-            for (int j = 0; j < nseen; j++) {
-                if (seen_bus[j] == arr[i].iBusNumber) { dup = 1; break; }
-            }
-            if (dup || nseen >= 32) continue;
-            seen_bus[nseen++] = arr[i].iBusNumber;
-
-            int idx = arr[i].iAdapterIndex;
-            char gname[256];
-            strncpy(gname, arr[i].strAdapterName, sizeof(gname) - 1);
-            gname[sizeof(gname) - 1] = '\0';
-            trim_inplace(gname);
-            if (!gname[0]) snprintf(gname, sizeof(gname), "AMD GPU %d", gpu_num);
-
-            char sname[64], label[320], val[64];
-            if (pTemp) {
-                ADLTemp_t t;
-                memset(&t, 0, sizeof(t));
-                t.iSize = sizeof(t);
-                if (pTemp(ctx, idx, 0, &t) == 0 && t.iTemperature > 0) {
-                    snprintf(sname, sizeof(sname), "gpu%d/temp", gpu_num);
-                    snprintf(label, sizeof(label), "%s Temp", gname);
-                    snprintf(val, sizeof(val), "%.1f °C", (double)t.iTemperature / 1000.0);
-                    emit_sensor_item(sb, first, sname, "gpu-temp", label, val);
-                }
-            }
-            if (pFan) {
-                ADLFan_t fpct, frpm;
-                memset(&fpct, 0, sizeof(fpct)); fpct.iSize = sizeof(fpct); fpct.iSpeedType = 1;
-                memset(&frpm, 0, sizeof(frpm)); frpm.iSize = sizeof(frpm); frpm.iSpeedType = 2;
-                int ok_p = (pFan(ctx, idx, 0, &fpct) == 0);
-                int ok_r = (pFan(ctx, idx, 0, &frpm) == 0);
-                if (ok_p || ok_r) {
-                    snprintf(sname, sizeof(sname), "gpu%d/fan", gpu_num);
-                    snprintf(label, sizeof(label), "%s Fan", gname);
-                    if (ok_r && ok_p) snprintf(val, sizeof(val), "%d RPM (%d%%)", frpm.iFanSpeed, fpct.iFanSpeed);
-                    else if (ok_r) snprintf(val, sizeof(val), "%d RPM", frpm.iFanSpeed);
-                    else snprintf(val, sizeof(val), "%d%%", fpct.iFanSpeed);
-                    emit_sensor_item(sb, first, sname, "gpu-fan", label, val);
-                }
-            }
-            if (pAct) {
-                ADLPMAct_t a;
-                memset(&a, 0, sizeof(a));
-                a.iSize = sizeof(a);
-                if (pAct(ctx, idx, &a) == 0) {
-                    snprintf(sname, sizeof(sname), "gpu%d/load", gpu_num);
-                    snprintf(label, sizeof(label), "%s Load", gname);
-                    snprintf(val, sizeof(val), "%d%%", a.iActivityPercent);
-                    emit_sensor_item(sb, first, sname, "gpu-load", label, val);
-
-                    if (a.iEngineClock > 0) {
-                        snprintf(sname, sizeof(sname), "gpu%d/clk_core", gpu_num);
-                        snprintf(label, sizeof(label), "%s Core Clock", gname);
-                        snprintf(val, sizeof(val), "%.0f MHz", (double)a.iEngineClock / 100.0);
-                        emit_sensor_item(sb, first, sname, "gpu-clock", label, val);
-                    }
-                    if (a.iMemoryClock > 0) {
-                        snprintf(sname, sizeof(sname), "gpu%d/clk_mem", gpu_num);
-                        snprintf(label, sizeof(label), "%s Memory Clock", gname);
-                        snprintf(val, sizeof(val), "%.0f MHz", (double)a.iMemoryClock / 100.0);
-                        emit_sensor_item(sb, first, sname, "gpu-clock", label, val);
-                    }
-                    if (a.iVddc > 0) {
-                        snprintf(sname, sizeof(sname), "gpu%d/vddc", gpu_num);
-                        snprintf(label, sizeof(label), "%s Voltage", gname);
-                        snprintf(val, sizeof(val), "%.3f V", (double)a.iVddc / 1000.0);
-                        emit_sensor_item(sb, first, sname, "gpu-volt", label, val);
-                    }
-                }
-            }
-            if (pPwr) {
-                int raw = 0;
-                if (pPwr(ctx, idx, 0, &raw) == 0 && raw >= 0) {
-                    snprintf(sname, sizeof(sname), "gpu%d/power", gpu_num);
-                    snprintf(label, sizeof(label), "%s Power", gname);
-                    snprintf(val, sizeof(val), "%.1f W", (double)raw / 256.0);
-                    emit_sensor_item(sb, first, sname, "gpu-power", label, val);
-                }
-            }
-            gpu_num++;
+            int j = 0;
+            while (j < adl.gpu_count && seen_bus[j] != arr[i].iBusNumber) ++j;
+            if (j != adl.gpu_count) continue;
+            seen_bus[j] = arr[i].iBusNumber;
+            AdlGpu *gpu = &adl.gpus[j];
+            gpu->index = arr[i].iAdapterIndex;
+            memcpy(gpu->name, arr[i].strAdapterName, sizeof(gpu->name) - 1);
+            gpu->name[sizeof(gpu->name) - 1] = 0;
+            trim_inplace(gpu->name);
+            if (!gpu->name[0]) snprintf(gpu->name, sizeof(gpu->name), "AMD GPU %d", j);
+            adl.gpu_count++;
         }
+        adl.adapter_count = count;
+        adl.refresh_at = now + 15000;
     }
     free(arr);
+}
+
+static void emit_amd_adl_sensors(StrBuf *sb, int *first, int live) {
+    if (!adl.attempted) start_adl();
+    if (!adl.ctx) return;
+    refresh_adl(live, GetTickCount64());
+    for (int gpu_num = 0; gpu_num < adl.gpu_count; gpu_num++) {
+        int idx = adl.gpus[gpu_num].index;
+        const char *gname = adl.gpus[gpu_num].name;
+        char sname[64], label[320], val[64];
+        if (adl.pTemp) {
+            ADLTemp_t t;
+            memset(&t, 0, sizeof(t));
+            t.iSize = sizeof(t);
+            if (adl.pTemp(adl.ctx, idx, 0, &t) == 0 && t.iTemperature > 0) {
+                snprintf(sname, sizeof(sname), "gpu%d/temp", gpu_num);
+                snprintf(label, sizeof(label), "%s Temp", gname);
+                snprintf(val, sizeof(val), "%.1f °C", (double)t.iTemperature / 1000.0);
+                emit_sensor_item(sb, first, sname, "gpu-temp", label, val);
+            }
+        }
+        if (adl.pFan) {
+            ADLFan_t fpct, frpm;
+            memset(&fpct, 0, sizeof(fpct)); fpct.iSize = sizeof(fpct); fpct.iSpeedType = 1;
+            memset(&frpm, 0, sizeof(frpm)); frpm.iSize = sizeof(frpm); frpm.iSpeedType = 2;
+            int ok_p = (adl.pFan(adl.ctx, idx, 0, &fpct) == 0);
+            int ok_r = (adl.pFan(adl.ctx, idx, 0, &frpm) == 0);
+            if (ok_p || ok_r) {
+                snprintf(sname, sizeof(sname), "gpu%d/fan", gpu_num);
+                snprintf(label, sizeof(label), "%s Fan", gname);
+                if (ok_r && ok_p) snprintf(val, sizeof(val), "%d RPM (%d%%)", frpm.iFanSpeed, fpct.iFanSpeed);
+                else if (ok_r) snprintf(val, sizeof(val), "%d RPM", frpm.iFanSpeed);
+                else snprintf(val, sizeof(val), "%d%%", fpct.iFanSpeed);
+                emit_sensor_item(sb, first, sname, "gpu-fan", label, val);
+            }
+        }
+        if (adl.pAct) {
+            ADLPMAct_t a;
+            memset(&a, 0, sizeof(a));
+            a.iSize = sizeof(a);
+            if (adl.pAct(adl.ctx, idx, &a) == 0) {
+                snprintf(sname, sizeof(sname), "gpu%d/load", gpu_num);
+                snprintf(label, sizeof(label), "%s Load", gname);
+                snprintf(val, sizeof(val), "%d%%", a.iActivityPercent);
+                emit_sensor_item(sb, first, sname, "gpu-load", label, val);
+
+                if (a.iEngineClock > 0) {
+                    snprintf(sname, sizeof(sname), "gpu%d/clk_core", gpu_num);
+                    snprintf(label, sizeof(label), "%s Core Clock", gname);
+                    snprintf(val, sizeof(val), "%.0f MHz", (double)a.iEngineClock / 100.0);
+                    emit_sensor_item(sb, first, sname, "gpu-clock", label, val);
+                }
+                if (a.iMemoryClock > 0) {
+                    snprintf(sname, sizeof(sname), "gpu%d/clk_mem", gpu_num);
+                    snprintf(label, sizeof(label), "%s Memory Clock", gname);
+                    snprintf(val, sizeof(val), "%.0f MHz", (double)a.iMemoryClock / 100.0);
+                    emit_sensor_item(sb, first, sname, "gpu-clock", label, val);
+                }
+                if (a.iVddc > 0) {
+                    snprintf(sname, sizeof(sname), "gpu%d/vddc", gpu_num);
+                    snprintf(label, sizeof(label), "%s Voltage", gname);
+                    snprintf(val, sizeof(val), "%.3f V", (double)a.iVddc / 1000.0);
+                    emit_sensor_item(sb, first, sname, "gpu-volt", label, val);
+                }
+            }
+        }
+        if (adl.pPwr) {
+            int raw = 0;
+            if (adl.pPwr(adl.ctx, idx, 0, &raw) == 0 && raw >= 0) {
+                snprintf(sname, sizeof(sname), "gpu%d/power", gpu_num);
+                snprintf(label, sizeof(label), "%s Power", gname);
+                snprintf(val, sizeof(val), "%.1f W", (double)raw / 256.0);
+                emit_sensor_item(sb, first, sname, "gpu-power", label, val);
+            }
+        }
+    }
 }
 
 /* NVIDIA NVML (nvml.dll, optional) */
@@ -1340,59 +1404,74 @@ typedef int (*nvmlClk_Fn)(void *, int, unsigned int *);
 typedef struct { unsigned int gpu; unsigned int memory; } nvmlUtil_t;
 typedef int (*nvmlUtil_Fn)(void *, nvmlUtil_t *);
 
-static void emit_nvml_sensors(StrBuf *sb, int *first) {
-    static int init_done = 0;
-    static int ready = 0;
-    static nvmlCount_Fn pCount = NULL;
-    static nvmlHandle_Fn pHandle = NULL;
-    static nvmlName_Fn pName = NULL;
-    static nvmlTemp_Fn pTemp = NULL;
-    static nvmlFan_Fn pFan = NULL;
-    static nvmlPwr_Fn pPwr = NULL;
-    static nvmlClk_Fn pClk = NULL;
-    static nvmlUtil_Fn pUtil = NULL;
+static struct {
+    HMODULE module;
+    int (*shutdown)(void);
+    int init_done;
+    int ready;
+    nvmlCount_Fn pCount;
+    nvmlHandle_Fn pHandle;
+    nvmlName_Fn pName;
+    nvmlTemp_Fn pTemp;
+    nvmlFan_Fn pFan;
+    nvmlPwr_Fn pPwr;
+    nvmlClk_Fn pClk;
+    nvmlUtil_Fn pUtil;
+} nvml;
 
-    if (!init_done) {
-        init_done = 1;
-        HMODULE mod = LoadLibraryW(L"nvml.dll");
-        if (mod) {
-            nvmlInit_Fn pInit = (nvmlInit_Fn)GetProcAddress(mod, "nvmlInit_v2");
-            pCount = (nvmlCount_Fn)GetProcAddress(mod, "nvmlDeviceGetCount_v2");
-            pHandle = (nvmlHandle_Fn)GetProcAddress(mod, "nvmlDeviceGetHandleByIndex_v2");
-            pName = (nvmlName_Fn)GetProcAddress(mod, "nvmlDeviceGetName");
-            pTemp = (nvmlTemp_Fn)GetProcAddress(mod, "nvmlDeviceGetTemperature");
-            pFan = (nvmlFan_Fn)GetProcAddress(mod, "nvmlDeviceGetFanSpeed");
-            pPwr = (nvmlPwr_Fn)GetProcAddress(mod, "nvmlDeviceGetPowerUsage");
-            pClk = (nvmlClk_Fn)GetProcAddress(mod, "nvmlDeviceGetClockInfo");
-            pUtil = (nvmlUtil_Fn)GetProcAddress(mod, "nvmlDeviceGetUtilizationRates");
-            if (pInit && pCount && pHandle && pInit() == 0) ready = 1;
-        }
-    }
-    if (!ready) return;
+static void start_nvml(void) {
+    nvml.init_done = 1;
+    HMODULE mod = nvml.module = LoadLibraryW(L"nvml.dll");
+    if (!mod) return;
+    nvml.shutdown = (int (*)(void))GetProcAddress(mod, "nvmlShutdown");
+    nvmlInit_Fn pInit = (nvmlInit_Fn)GetProcAddress(mod, "nvmlInit_v2");
+    nvml.pCount = (nvmlCount_Fn)GetProcAddress(mod, "nvmlDeviceGetCount_v2");
+    nvml.pHandle = (nvmlHandle_Fn)GetProcAddress(mod, "nvmlDeviceGetHandleByIndex_v2");
+    nvml.pName = (nvmlName_Fn)GetProcAddress(mod, "nvmlDeviceGetName");
+    nvml.pTemp = (nvmlTemp_Fn)GetProcAddress(mod, "nvmlDeviceGetTemperature");
+    nvml.pFan = (nvmlFan_Fn)GetProcAddress(mod, "nvmlDeviceGetFanSpeed");
+    nvml.pPwr = (nvmlPwr_Fn)GetProcAddress(mod, "nvmlDeviceGetPowerUsage");
+    nvml.pClk = (nvmlClk_Fn)GetProcAddress(mod, "nvmlDeviceGetClockInfo");
+    nvml.pUtil = (nvmlUtil_Fn)GetProcAddress(mod, "nvmlDeviceGetUtilizationRates");
+    if (pInit && nvml.shutdown && nvml.pCount && nvml.pHandle && pInit() == 0) nvml.ready = 1;
+}
+
+static void stop_gpu_drivers(void) {
+    if (adl.ctx) adl.destroy(adl.ctx);
+    if (adl.module) FreeLibrary(adl.module);
+    memset(&adl, 0, sizeof(adl));
+    if (nvml.ready) nvml.shutdown();
+    if (nvml.module) FreeLibrary(nvml.module);
+    memset(&nvml, 0, sizeof(nvml));
+}
+
+static void emit_nvml_sensors(StrBuf *sb, int *first) {
+    if (!nvml.init_done) start_nvml();
+    if (!nvml.ready) return;
     unsigned int n = 0;
-    if (pCount(&n) != 0 || n == 0 || n > 16) return;
+    if (nvml.pCount(&n) != 0 || n == 0 || n > 16) return;
     for (unsigned int i = 0; i < n; i++) {
         void *dev = NULL;
-        if (pHandle(i, &dev) != 0 || !dev) continue;
+        if (nvml.pHandle(i, &dev) != 0 || !dev) continue;
         char gname[128] = "NVIDIA GPU";
-        if (pName) pName(dev, gname, sizeof(gname));
+        if (nvml.pName) nvml.pName(dev, gname, sizeof(gname));
         char sname[64], label[192], val[64];
         unsigned int u = 0;
-        if (pTemp && pTemp(dev, 0, &u) == 0) {
+        if (nvml.pTemp && nvml.pTemp(dev, 0, &u) == 0) {
             snprintf(sname, sizeof(sname), "nv%u/temp", i);
             snprintf(label, sizeof(label), "%s Temp", gname);
             snprintf(val, sizeof(val), "%u.0 °C", u);
             emit_sensor_item(sb, first, sname, "gpu-temp", label, val);
         }
-        if (pFan && pFan(dev, &u) == 0) {
+        if (nvml.pFan && nvml.pFan(dev, &u) == 0) {
             snprintf(sname, sizeof(sname), "nv%u/fan", i);
             snprintf(label, sizeof(label), "%s Fan", gname);
             snprintf(val, sizeof(val), "%u%%", u);
             emit_sensor_item(sb, first, sname, "gpu-fan", label, val);
         }
-        if (pUtil) {
+        if (nvml.pUtil) {
             nvmlUtil_t ut;
-            if (pUtil(dev, &ut) == 0) {
+            if (nvml.pUtil(dev, &ut) == 0) {
                 snprintf(sname, sizeof(sname), "nv%u/load", i);
                 snprintf(label, sizeof(label), "%s Load", gname);
                 snprintf(val, sizeof(val), "%u%%", ut.gpu);
@@ -1403,19 +1482,19 @@ static void emit_nvml_sensors(StrBuf *sb, int *first) {
                 emit_sensor_item(sb, first, sname, "gpu-memory-load", label, val);
             }
         }
-        if (pPwr && pPwr(dev, &u) == 0) {
+        if (nvml.pPwr && nvml.pPwr(dev, &u) == 0) {
             snprintf(sname, sizeof(sname), "nv%u/power", i);
             snprintf(label, sizeof(label), "%s Power", gname);
             snprintf(val, sizeof(val), "%.1f W", (double)u / 1000.0);
             emit_sensor_item(sb, first, sname, "gpu-power", label, val);
         }
-        if (pClk && pClk(dev, 0, &u) == 0) {
+        if (nvml.pClk && nvml.pClk(dev, 0, &u) == 0) {
             snprintf(sname, sizeof(sname), "nv%u/clk_core", i);
             snprintf(label, sizeof(label), "%s Core Clock", gname);
             snprintf(val, sizeof(val), "%u MHz", u);
             emit_sensor_item(sb, first, sname, "gpu-clock", label, val);
         }
-        if (pClk && pClk(dev, 2, &u) == 0) { // NVML_CLOCK_MEM
+        if (nvml.pClk && nvml.pClk(dev, 2, &u) == 0) { // NVML_CLOCK_MEM
             snprintf(sname, sizeof(sname), "nv%u/clk_mem", i);
             snprintf(label, sizeof(label), "%s Memory Clock", gname);
             snprintf(val, sizeof(val), "%u MHz", u);
@@ -1434,6 +1513,8 @@ typedef struct {
 static void signal_measurement(const wchar_t *variable);
 enum { COUNTER_BITS = W_SENSORS | W_CPU_RATES | W_NET_RATES | W_DISK_RATES };
 static HANDLE counter_start;
+static int counter_start_sync;
+static int dxgi_scanned;
 static unsigned pdh_mask = 0;
 static PDH_HQUERY pdh_query = NULL;
 static PDH_HCOUNTER hc_vram = NULL;
@@ -1472,9 +1553,14 @@ static void prepare_counters(unsigned mask) {
 // PDH initializes Windows performance providers on the first AddCounter.
 // This worker owns the query and all metric handles until the join below.
 // It never touches DXGI, the sensor buffer, or the app's history.
-static unsigned __stdcall start_counters(void *unused) {
+static unsigned __stdcall prepare_first_query(void *unused) {
     (void)unused;
     prepare_counters(W_FULL);
+    return 0;
+}
+
+static unsigned __stdcall start_counters(void *unused) {
+    prepare_first_query(unused);
     if (pdh_query && PdhCollectQueryData(pdh_query) == ERROR_SUCCESS)
         signal_measurement(L"BWINFO_COUNTERS_EVENT");
     return 0;
@@ -1485,6 +1571,7 @@ static int finish_counter_start(DWORD timeout) {
     if (WaitForSingleObject(counter_start, timeout) != WAIT_OBJECT_0) return 0;
     CloseHandle(counter_start);
     counter_start = NULL;
+    counter_start_sync = 0;
     return 1;
 }
 
@@ -1493,10 +1580,9 @@ static void emit_dxgi_and_pdh_sensors(StrBuf *sb, int *first, int live, unsigned
     int native_cores = (mask & W_CPU_RATES) && emit_core_times(sb, first);
     static GpuAdapter adapters[16];
     static unsigned count = 0;
-    static int scanned = 0;
-    if (detailed && (!live || !scanned)) {
+    if (detailed && (!live || !dxgi_scanned)) {
         count = 0;
-        scanned = 1;
+        dxgi_scanned = 1;
         IDXGIFactory1 *fac = NULL;
         if (SUCCEEDED(CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&fac)) && fac) {
             for (UINT i = 0; count < ARRAYSIZE(adapters); i++) {
@@ -1523,9 +1609,9 @@ static void emit_dxgi_and_pdh_sensors(StrBuf *sb, int *first, int live, unsigned
         }
     }
 
-    // Never contend with an initializing provider. On Windows interactive
-    // startup, rate counters appear on the first refresh after they warm up.
-    if (!finish_counter_start(0)) return;
+    // UI startup can defer warm-up. A synchronous full inventory must
+    // include its ordinary first PDH collection before returning.
+    if (!finish_counter_start(counter_start_sync ? INFINITE : 0)) return;
     prepare_counters(mask);
     if (!(mask & COUNTER_BITS)) return;
     if (pdh_query && PdhCollectQueryData(pdh_query) == ERROR_SUCCESS) {
@@ -1534,55 +1620,47 @@ static void emit_dxgi_and_pdh_sensors(StrBuf *sb, int *first, int live, unsigned
             emit_metric(sb, first, &metrics[i]);
         }
         if (hc_vram) {
-            DWORD bsz = 0, icnt = 0;
-            PdhGetFormattedCounterArrayW(hc_vram, PDH_FMT_LARGE, &bsz, &icnt, NULL);
-            if (bsz > 0 && bsz <= 4 * 1024 * 1024) {
-                PDH_FMT_COUNTERVALUE_ITEM_W *items = malloc(bsz);
-                if (items && PdhGetFormattedCounterArrayW(hc_vram, PDH_FMT_LARGE, &bsz, &icnt, items) == ERROR_SUCCESS) {
-                    for (DWORD i = 0; i < icnt; i++) {
-                        const PDH_FMT_COUNTERVALUE *reading = &items[i].FmtValue;
-                        if (reading->CStatus != PDH_CSTATUS_VALID_DATA && reading->CStatus != PDH_CSTATUS_NEW_DATA) continue;
-                        if (reading->largeValue < 0 || !items[i].szName) continue;
-                        // Match the graphics adapter LUID, never the largest usage
-                        // and largest capacity independently on hybrid systems.
-                        unsigned hi, lo, physical;
-                        if (swscanf(items[i].szName, L"luid_%x_%x_phys_%u", &hi, &lo, &physical) != 3 || physical != 0) continue;
-                        for (unsigned j = 0; j < count; j++) {
-                            const GpuAdapter *gpu = &adapters[j];
-                            if (!gpu->dedicated || (DWORD)gpu->luid.HighPart != hi || gpu->luid.LowPart != lo) continue;
-                            char name[48], label[544], value[96];
-                            snprintf(name, sizeof(name), "gpu%u/vram", j);
-                            snprintf(label, sizeof(label), "%s VRAM", gpu->description);
-                            snprintf(value, sizeof(value), "%.1f / %.1f MiB",
-                                     (double)reading->largeValue / 1048576.0, (double)gpu->dedicated / 1048576.0);
-                            emit_sensor_item(sb, first, name, "gpu-vram", label, value);
-                            break;
-                        }
+            DWORD icnt;
+            PDH_FMT_COUNTERVALUE_ITEM_W *items = read_counter_items(hc_vram, PDH_FMT_LARGE, &icnt);
+            if (items) {
+                for (DWORD i = 0; i < icnt; i++) {
+                    const PDH_FMT_COUNTERVALUE *reading = &items[i].FmtValue;
+                    if (reading->CStatus != PDH_CSTATUS_VALID_DATA && reading->CStatus != PDH_CSTATUS_NEW_DATA) continue;
+                    if (reading->largeValue < 0 || !items[i].szName) continue;
+                    // Match the graphics adapter LUID, never the largest usage
+                    // and largest capacity independently on hybrid systems.
+                    unsigned hi, lo, physical;
+                    if (swscanf(items[i].szName, L"luid_%x_%x_phys_%u", &hi, &lo, &physical) != 3 || physical != 0) continue;
+                    for (unsigned j = 0; j < count; j++) {
+                        const GpuAdapter *gpu = &adapters[j];
+                        if (!gpu->dedicated || (DWORD)gpu->luid.HighPart != hi || gpu->luid.LowPart != lo) continue;
+                        char name[48], label[544], value[96];
+                        snprintf(name, sizeof(name), "gpu%u/vram", j);
+                        snprintf(label, sizeof(label), "%s VRAM", gpu->description);
+                        snprintf(value, sizeof(value), "%.1f / %.1f MiB",
+                                 (double)reading->largeValue / 1048576.0, (double)gpu->dedicated / 1048576.0);
+                        emit_sensor_item(sb, first, name, "gpu-vram", label, value);
+                        break;
                     }
                 }
-                free(items);
             }
         }
         /* ACPI Thermal Zones (if motherboard exposes them) */
         if (hc_tz) {
-            DWORD bsz = 0, icnt = 0;
-            PdhGetFormattedCounterArrayW(hc_tz, PDH_FMT_DOUBLE, &bsz, &icnt, NULL);
-            if (bsz > 0 && bsz <= 4 * 1024 * 1024) {
-                PDH_FMT_COUNTERVALUE_ITEM_W *items = (PDH_FMT_COUNTERVALUE_ITEM_W *)malloc(bsz);
-                if (items && PdhGetFormattedCounterArrayW(hc_tz, PDH_FMT_DOUBLE, &bsz, &icnt, items) == ERROR_SUCCESS) {
-                    for (DWORD i = 0; i < icnt; i++) {
-                        if ((items[i].FmtValue.CStatus == PDH_CSTATUS_VALID_DATA || items[i].FmtValue.CStatus == PDH_CSTATUS_NEW_DATA) &&
-                            items[i].szName && items[i].FmtValue.doubleValue > 2000.0) {
-                            double c = (items[i].FmtValue.doubleValue / 10.0) - 273.15;
-                            char tzname[128], label[160], val[32];
-                            wide_to_utf8(items[i].szName, tzname, sizeof(tzname));
-                            snprintf(label, sizeof(label), "ACPI %s", tzname);
-                            snprintf(val, sizeof(val), "%.1f °C", c);
-                            emit_sensor_item(sb, first, tzname, "thermal", label, val);
-                        }
+            DWORD icnt;
+            PDH_FMT_COUNTERVALUE_ITEM_W *items = read_counter_items(hc_tz, PDH_FMT_DOUBLE, &icnt);
+            if (items) {
+                for (DWORD i = 0; i < icnt; i++) {
+                    if ((items[i].FmtValue.CStatus == PDH_CSTATUS_VALID_DATA || items[i].FmtValue.CStatus == PDH_CSTATUS_NEW_DATA) &&
+                        items[i].szName && items[i].FmtValue.doubleValue > 2000.0) {
+                        double c = (items[i].FmtValue.doubleValue / 10.0) - 273.15;
+                        char tzname[128], label[160], val[32];
+                        wide_to_utf8(items[i].szName, tzname, sizeof(tzname));
+                        snprintf(label, sizeof(label), "ACPI %s", tzname);
+                        snprintf(val, sizeof(val), "%.1f °C", c);
+                        emit_sensor_item(sb, first, tzname, "thermal", label, val);
                     }
                 }
-                free(items);
             }
         }
     }
@@ -1823,7 +1901,7 @@ static void emit_sensors(StrBuf *sb, int live, const CpuTopology *topology, unsi
             emit_topology(sb, &first, topology);
             emit_displays(sb, &first);
         }
-        emit_amd_adl_sensors(sb, &first);
+        emit_amd_adl_sensors(sb, &first, live);
         emit_nvml_sensors(sb, &first);
         emit_independent_sensors(sb, &first);
         emit_hwinfo_shm_sensors(sb, &first);
@@ -1906,7 +1984,7 @@ static void discard_pending(void) {
 
 static unsigned __stdcall scan_inventory(void *unused) {
     (void)unused;
-    counter_start = (HANDLE)_beginthreadex(NULL, 0, start_counters, NULL, 0, NULL);
+    if (!counter_start) counter_start = (HANDLE)_beginthreadex(NULL, 0, start_counters, NULL, 0, NULL);
     pending = collect_json(0, W_FULL);
     pending_mask = W_FULL;
     pending_mode = 0;
@@ -1940,6 +2018,13 @@ static uint64_t read_sample(uint8_t *buf, size_t len, int live, unsigned mask) {
     join_inventory();
     if (pending_mode != live || pending_mask != mask) {
         discard_pending();
+        // Overlap provider startup with full CLI inventory. Leave rate
+        // counters unprimed so the first sample has no artificial interval.
+        // A failed thread launch falls back to inline prepare_counters.
+        if (!live && mask == W_FULL && !counter_start && !pdh_mask) {
+            counter_start = (HANDLE)_beginthreadex(NULL, 0, prepare_first_query, NULL, 0, NULL);
+            counter_start_sync = counter_start != NULL;
+        }
         if (!live && (mask & W_SENSORS)) prime_independent_sensor_snapshot();
         pending = collect_json(live, mask);
         pending_mask = mask;
@@ -1956,10 +2041,17 @@ static uint64_t read_sample(uint8_t *buf, size_t len, int live, unsigned mask) {
 }
 
 void bwinfo_win_stop_sensors(void) {
+    join_inventory();
+    discard_pending();
+    stop_gpu_drivers();
+    dxgi_scanned = 0;
+    free(pdh_items);
+    pdh_items = NULL;
+    pdh_capacity = 0;
     provider_shutdown();
     stop_independent_sensors();
-    if (finish_counter_start(INFINITE) && pdh_query) {
-        PdhCloseQuery(pdh_query);
+    if (finish_counter_start(INFINITE)) {
+        if (pdh_query) PdhCloseQuery(pdh_query);
         pdh_query = NULL;
         pdh_mask = 0;
     }

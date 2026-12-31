@@ -39,6 +39,19 @@ priv fn hwmon_measurement(channel: str, attr: str, gpu: bool) -> (str, u64, str)
     ("", 1, "")
 }
 
+// All supported readings (average, cap, crit and input) sort before label.
+// Search only the rest of this channel's run in the current directory snapshot.
+priv fn hwmon_label(dir: str, files: Vec<str>, start: u64, channel: str) -> str needs { std.sys.Fs } {
+    let prefix = "${channel}_"
+    for i in start..files.len() {
+        if !files[i].starts_with(prefix) { break }
+        if files[i][prefix.len()..files[i].len()] == "label" {
+            return read_trimmed("$dir/${files[i]}")
+        }
+    }
+    ""
+}
+
 priv fn append_hwmon(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
     let base = join_root(root, "/sys/class/hwmon")
     for name in list_sorted_names(base) {
@@ -46,19 +59,26 @@ priv fn append_hwmon(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
         let chip = read_trimmed("$dir/name")
         let gpu = chip == "amdgpu" || chip == "nouveau" || chip == "i915" || chip == "xe" || chip == "radeon" || chip == "nvidia"
         let files = list_sorted_names(dir)
-        for file in files {
-            let .Some(pair) = (try file.split_once("_")).ok() else { continue }
-            let channel = pair.before.clone()
-            let attr = pair.after.clone()
+        let last_channel = ""
+        let custom = ""
+        for i in 0u64..files.len() {
+            let .Some(file) = files.get_view(i) else { continue }
+            let .Some(split) = (try file.find("_")).ok() else { continue }
+            let channel = file[0..split]
+            let attr = file[split + 1..file.len()]
             let (kind, scale, unit) = hwmon_measurement(channel, attr, gpu)
             if kind.is_empty() { continue }
             let value = measured_value(read_trimmed("$dir/$file"), scale, unit)
             if value.is_empty() { continue }
-            let custom = read_trimmed("$dir/${channel}_label")
-            let desc = if !custom.is_empty() { custom.clone() }
-                else if gpu && channel == "freq1" { "Core" }
-                else if gpu && channel == "freq2" { "Memory" }
-                else { channel.clone() }
+            if last_channel != channel {
+                last_channel = channel.clone()
+                custom = hwmon_label(dir, files, i + 1, channel)
+                if custom.is_empty() {
+                    custom = if gpu && channel == "freq1" { "Core" }
+                        else if gpu && channel == "freq2" { "Memory" }
+                        else { channel.clone() }
+                }
+            }
             let suffix = match attr {
                 "crit" => " critical",
                 "cap" => " limit",
@@ -66,15 +86,15 @@ priv fn append_hwmon(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
                 _ => "",
             }
             let id = if attr == "input" { "$name/$channel" } else { "$name/$file" }
-            out.push(SensorInfo { name: id, kind, label: "$chip $desc$suffix".trim(), value })
+            out.push(SensorInfo { name: id, kind, label: "$chip $custom$suffix".trim(), value })
         }
     }
 }
 
 priv fn gpu_dpm_clock(text: str) -> str {
-    for line in text.lines() {
+    for line in text.lines_views() {
         if !line.ends_with("*") { continue }
-        let parts = line.split_whitespace()
+        let parts = line.words_views()
         if parts.len() < 2 { continue }
         let mhz = parse_leading_u64(parts[1])
         if mhz > 0 { return "$mhz MHz" }

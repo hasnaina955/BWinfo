@@ -8,17 +8,22 @@
 #include <stdlib.h>
 #include <wchar.h>
 
-enum { QUIT=1, PAUSE, RESCAN, INTERVAL, SWITCH_VIEW, RESET_STATS, COPY_TEXT, HIDE_PANEL, SHOW_PANEL, HELPER };
+enum { QUIT=1, PAUSE, RESCAN, INTERVAL, SWITCH_VIEW, RESET_STATS, COPY_TEXT, HIDE_PANEL, SHOW_PANEL, HELPER, FILTER };
+typedef struct { wchar_t *cell[5]; } SensorRow;
 static const UINT TRAY_MSG = WM_APP + 25;
 static struct {
     HWND window, header, text, table, status, buttons[11];
+    HWND filter, results;
+    wchar_t *data;
+    SensorRow *rows;
+    int length, count;
     HFONT body_font, heading_font, ui_font;
     HBRUSH surface;
     NOTIFYICONDATAW icon;
     UINT taskbar_created;
     int action;
     unsigned alerts;
-    BOOL installed, inventory, paused, bundled;
+    BOOL installed, inventory, paused, bundled, showing_table;
 } panel;
 
 static void layout_panel(int width, int height) {
@@ -31,7 +36,9 @@ static void layout_panel(int width, int height) {
     for (int i=0; i<7; i++)
         MoveWindow(panel.buttons[PAUSE+i], 20+i*step, row-44, step-8, 32, TRUE);
     MoveWindow(panel.text, 20, row, width-40, height-row-18, TRUE);
-    MoveWindow(panel.table, 20, row, width-40, height-row-18, TRUE);
+    MoveWindow(panel.filter, 24, row+4, width-268, 26, TRUE);
+    MoveWindow(panel.results, width-232, row+4, 209, 26, TRUE);
+    MoveWindow(panel.table, 20, row+36, width-40, height-row-54, TRUE);
     int stat = width >= 940 ? 112 : 88, current = width >= 940 ? 190 : 152;
     ListView_SetColumnWidth(panel.table, 0, width-44-GetSystemMetrics(SM_CXVSCROLL)-3*stat-current);
     ListView_SetColumnWidth(panel.table, 1, current);
@@ -122,6 +129,24 @@ static void tray_menu(void) {
     PostMessageW(panel.window, WM_NULL, 0, 0);
 }
 
+// Reconstitute the original TSV only when the user asks to copy it.
+static void copy_rows(void) {
+    if (panel.showing_table) {
+        size_t size = ((size_t)panel.length + 1) * sizeof(wchar_t);
+        wchar_t *copy = malloc(size);
+        if (!copy) return;
+        memcpy(copy, panel.data, size);
+        for (int i = 0; i < panel.length; i++)
+            if (!copy[i]) copy[i] = copy[i+1] == L'\n' ? L'\r' : L'\t';
+        SetWindowTextW(panel.text, copy);
+        free(copy);
+    }
+    SendMessageW(panel.text, EM_SETSEL, 0, -1);
+    SendMessageW(panel.text, WM_COPY, 0, 0);
+    SendMessageW(panel.text, EM_SETSEL, (WPARAM)-1, 0);
+    if (panel.showing_table) SetWindowTextW(panel.text, L"");
+}
+
 static LRESULT CALLBACK panel_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == TRAY_MSG) {
         if (lp == WM_LBUTTONUP || lp == NIN_BALLOONUSERCLICK) restore_panel();
@@ -145,6 +170,14 @@ static LRESULT CALLBACK panel_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         else layout_panel(LOWORD(lp), HIWORD(lp));
         return 0;
     case WM_NOTIFY:
+        if (((NMHDR *)lp)->hwndFrom == panel.table && ((NMHDR *)lp)->code == LVN_GETDISPINFOW) {
+            LVITEMW *item = &((NMLVDISPINFOW *)lp)->item;
+            if (item->mask & LVIF_TEXT)
+                item->pszText = (unsigned)item->iItem < (unsigned)panel.count && (unsigned)item->iSubItem < 5
+                    ? panel.rows[item->iItem].cell[item->iSubItem] : L"";
+            return 0;
+        }
+        if (((NMHDR *)lp)->code == LVN_ODFINDITEMW) return -1;
         if (((NMHDR *)lp)->code == NM_CUSTOMDRAW) return draw_table((NMCUSTOMDRAW *)lp);
         break;
     case WM_DRAWITEM:
@@ -154,11 +187,9 @@ static LRESULT CALLBACK panel_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         int id = LOWORD(wp);
         if (id == HIDE_PANEL && panel.installed) ShowWindow(w, SW_HIDE);
         else if (id == HELPER) panel.action = HELPER;
-        else if (id == COPY_TEXT) {
-            SendMessageW(panel.text, EM_SETSEL, 0, -1);
-            SendMessageW(panel.text, WM_COPY, 0, 0);
-            SendMessageW(panel.text, EM_SETSEL, (WPARAM)-1, 0);
-        } else if (id >= QUIT && id <= RESET_STATS) {
+        else if (id == COPY_TEXT) copy_rows();
+        else if (id == FILTER && HIWORD(wp) == EN_CHANGE) panel.action = FILTER;
+        else if (id >= QUIT && id <= RESET_STATS) {
             if (id == SWITCH_VIEW) {
                 panel.inventory = !panel.inventory;
                 SetWindowTextW(panel.buttons[id], panel.inventory ? L"Sensors" : L"Inventory");
@@ -180,6 +211,8 @@ static LRESULT CALLBACK panel_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
 void bwinfo_win_panel_close(void) {
     if (panel.installed) Shell_NotifyIconW(NIM_DELETE, &panel.icon);
     if (panel.window) DestroyWindow(panel.window);
+    free(panel.data);
+    free(panel.rows);
     UnregisterClassW(L"BWinfoMonitor", GetModuleHandleW(NULL));
     if (panel.body_font) DeleteObject(panel.body_font);
     if (panel.heading_font) DeleteObject(panel.heading_font);
@@ -217,9 +250,17 @@ uint64_t bwinfo_win_panel_open(uint64_t hidden) {
         0,0,0,0,panel.window,NULL,h,NULL);
     panel.buttons[HELPER] = CreateWindowExW(0,L"BUTTON",L"",WS_CHILD|WS_TABSTOP|BS_OWNERDRAW,
         0,0,0,0,panel.window,(HMENU)(INT_PTR)HELPER,h,NULL);
-    panel.table = CreateWindowExW(0,WC_LISTVIEWW,L"Sensors",WS_CHILD|WS_TABSTOP|LVS_REPORT|LVS_SHOWSELALWAYS|LVS_NOSORTHEADER,
+    panel.filter = CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_TABSTOP|ES_AUTOHSCROLL,
+        0,0,0,0,panel.window,(HMENU)(INT_PTR)FILTER,h,NULL);
+    panel.results = CreateWindowExW(0,L"STATIC",L"",WS_CHILD|SS_RIGHT|SS_NOPREFIX,0,0,0,0,panel.window,NULL,h,NULL);
+    panel.table = CreateWindowExW(0,WC_LISTVIEWW,L"Sensors",WS_CHILD|WS_TABSTOP|LVS_REPORT|LVS_OWNERDATA|LVS_SHOWSELALWAYS|LVS_NOSORTHEADER,
         0,0,0,0,panel.window,NULL,h,NULL);
-    if (!panel.text || !panel.header || !panel.table || !panel.status || !panel.buttons[HELPER]) goto fail;
+    if (!panel.filter || !panel.results || !panel.text || !panel.header || !panel.table || !panel.status || !panel.buttons[HELPER]) goto fail;
+    SendMessageW(panel.filter, EM_SETLIMITTEXT, 120, 0);
+    SendMessageW(panel.filter, WM_SETFONT, (WPARAM)panel.ui_font, FALSE);
+    SendMessageW(panel.results, WM_SETFONT, (WPARAM)panel.ui_font, FALSE);
+    SendMessageW(panel.filter, EM_SETCUEBANNER, TRUE, (LPARAM)L"Find a sensor, type or source");
+    SendMessageW(panel.table, CCM_SETUNICODEFORMAT, TRUE, 0);
     SetWindowSubclass(panel.table, table_proc, 1, 0);
     SendMessageW(panel.text, EM_SETLIMITTEXT, 16*1024*1024, 0);
     SendMessageW(panel.status, WM_SETFONT, (WPARAM)panel.ui_font, FALSE);
@@ -285,47 +326,69 @@ void bwinfo_win_panel_helper(const uint8_t *button, size_t n, const uint8_t *sta
     ShowWindow(panel.buttons[HELPER], n ? SW_SHOWNA : SW_HIDE);
 }
 
-// Reuse rows so polling preserves scroll and selection. The hidden text
-// control keeps the original TSV for Copy, including all precision and units.
-static void update_table(void) {
-    int size = GetWindowTextLengthW(panel.text) + 1;
-    wchar_t *data = malloc((size_t)size * sizeof(*data));
-    if (!data) return;
-    GetWindowTextW(panel.text, data, size);
-    int row = 0, old = ListView_GetItemCount(panel.table);
+uint64_t bwinfo_win_panel_query(uint8_t *buf, size_t len) {
+    wchar_t query[121];
+    int n = GetWindowTextW(panel.filter, query, ARRAYSIZE(query));
+    return n && buf && len >= 480 ? WideCharToMultiByte(CP_UTF8, 0, query, n, (char *)buf, 480, NULL, NULL) : 0;
+}
+
+// Decode once into an owned snapshot. Windows requests just the visible cells
+// through LVN_GETDISPINFO, without copying every cell into the list control.
+static BOOL update_table(const uint8_t *body, size_t len) {
+    if (!body || !len || len > 16*1024*1024) return FALSE;
+    wchar_t *data = malloc((len+1)*sizeof(*data));
+    if (!data) return FALSE;
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)body, (int)len, data, (int)len);
+    data[n] = 0;
     wchar_t *line = wcschr(data, L'\n');
-    SendMessageW(panel.table, WM_SETREDRAW, FALSE, 0);
-    while (line && *++line) {
-        wchar_t *end = wcschr(line, L'\r');
-        if (!end) break;
-        *end = 0;
-        for (int col=0; col<5; col++) {
-            wchar_t *next = wcschr(line, L'\t');
-            if (next) *next = 0;
-            LVITEMW item = {0};
-            item.mask = LVIF_TEXT;
-            item.iItem = row;
-            item.iSubItem = col;
-            item.pszText = line;
-            if (!col && row >= old) SendMessageW(panel.table, LVM_INSERTITEMW, 0, (LPARAM)&item);
-            else SendMessageW(panel.table, LVM_SETITEMTEXTW, row, (LPARAM)&item);
-            if (!next) break;
-            line = next + 1;
+    if (!line) { free(data); return FALSE; }
+    int count = 0;
+    for (wchar_t *p = ++line; p < data+n; p++) if (*p == L'\n') count++;
+    SensorRow *rows = count ? malloc((size_t)count * sizeof(*rows)) : NULL;
+    if (count && !rows) { free(data); return FALSE; }
+    for (int r = 0; r < count; r++) {
+        for (int c = 0; c < 5; c++) {
+            rows[r].cell[c] = line;
+            while (*line && *line != L'\t' && *line != L'\r' && *line != L'\n') line++;
+            if (*line != (c == 4 ? L'\r' : L'\t')) goto bad;
+            *line++ = 0;
         }
-        row++;
-        line = wcschr(end+1, L'\n');
+        if (*line++ != L'\n') goto bad;
     }
-    while (old > row) ListView_DeleteItem(panel.table, --old);
-    SendMessageW(panel.table, WM_SETREDRAW, TRUE, 0);
-    InvalidateRect(panel.table, NULL, FALSE);
+    if (line != data+n) goto bad;
+    BOOL resized = panel.count != count || !panel.showing_table;
+    free(panel.rows);
+    free(panel.data);
+    panel.rows = rows;
+    panel.data = data;
+    panel.length = n;
+    panel.count = count;
+    if (resized) {
+        wchar_t label[64];
+        if (count) swprintf(label, ARRAYSIZE(label), L"%d sensor%s    ·    Ctrl+F", count, count == 1 ? L"" : L"s");
+        else lstrcpyW(label, GetWindowTextLengthW(panel.filter) ? L"No matches    ·    Esc to clear" : L"No sensors available");
+        SetWindowTextW(panel.results, label);
+        ListView_SetItemCountEx(panel.table, count, LVSICF_NOSCROLL);
+        InvalidateRect(panel.table, NULL, TRUE);
+    } else if (count) {
+        int first = ListView_GetTopIndex(panel.table);
+        int last = first + ListView_GetCountPerPage(panel.table) + 1;
+        ListView_RedrawItems(panel.table, first, last < count ? last : count-1);
+    }
+    return TRUE;
+bad:
+    free(rows);
     free(data);
+    return FALSE;
 }
 
 void bwinfo_win_panel_show(const uint8_t *title, size_t title_len, const uint8_t *summary, size_t summary_len,
                             const uint8_t *body, size_t body_len, uint64_t flags) {
     if (title_len) set_utf8(panel.window, title, title_len);
-    panel.paused = (flags & 8) != 0;
-    SetWindowTextW(panel.buttons[PAUSE], panel.paused ? L"Resume" : L"Pause");
+    if (panel.paused != ((flags & 8) != 0)) {
+        panel.paused = (flags & 8) != 0;
+        SetWindowTextW(panel.buttons[PAUSE], panel.paused ? L"Resume" : L"Pause");
+    }
     set_utf8(panel.header,summary,summary_len);
     unsigned active = (unsigned)flags & 7u;
     if (panel.installed) {
@@ -342,19 +405,29 @@ void bwinfo_win_panel_show(const uint8_t *title, size_t title_len, const uint8_t
     panel.alerts = active;
     if (body_len && IsWindowVisible(panel.window)) {
         BOOL table = (flags & 16) != 0;
-        if (table) {
-            ShowWindow(panel.text, SW_HIDE);
-            set_utf8(panel.text, body, body_len);
-            update_table();
-            ShowWindow(panel.table, SW_SHOWNA);
+        BOOL valid = !table || update_table(body, body_len);
+        if (table && valid) {
+            if (!panel.showing_table) {
+                ShowWindow(panel.text, SW_HIDE);
+                ShowWindow(panel.filter, SW_SHOWNA);
+                ShowWindow(panel.results, SW_SHOWNA);
+                ShowWindow(panel.table, SW_SHOWNA);
+                panel.showing_table = TRUE;
+            }
             return;
         }
-        ShowWindow(panel.table, SW_HIDE);
+        if (panel.showing_table) {
+            ShowWindow(panel.table, SW_HIDE);
+            ShowWindow(panel.filter, SW_HIDE);
+            ShowWindow(panel.results, SW_HIDE);
+            panel.showing_table = FALSE;
+        }
         LRESULT first = SendMessageW(panel.text, EM_GETFIRSTVISIBLELINE, 0, 0);
         DWORD start = 0, end = 0;
         SendMessageW(panel.text, EM_GETSEL, (WPARAM)&start, (LPARAM)&end);
         SendMessageW(panel.text, WM_SETREDRAW, FALSE, 0);
-        set_utf8(panel.text,body,body_len);
+        if (valid) set_utf8(panel.text,body,body_len);
+        else SetWindowTextW(panel.text,L"Unable to display this sensor sample.");
         SendMessageW(panel.text, EM_SETSEL,start,end);
         SendMessageW(panel.text, EM_LINESCROLL,0,first - SendMessageW(panel.text, EM_GETFIRSTVISIBLELINE, 0, 0));
         SendMessageW(panel.text, WM_SETREDRAW, TRUE, 0);
@@ -369,6 +442,18 @@ uint64_t bwinfo_win_panel_poll(uint64_t ms) {
     while (!panel.action) {
         while (!panel.action && PeekMessageW(&msg,NULL,0,0,PM_REMOVE)) {
             if (msg.message == WM_QUIT) { panel.action = QUIT; break; }
+            if (msg.message == WM_KEYDOWN && panel.showing_table) {
+                if (msg.wParam == 'F' && (GetKeyState(VK_CONTROL) & 0x8000)) {
+                    SetFocus(panel.filter);
+                    SendMessageW(panel.filter, EM_SETSEL, 0, -1);
+                    continue;
+                }
+                if (msg.wParam == VK_ESCAPE && GetFocus() == panel.filter) {
+                    SetWindowTextW(panel.filter, L"");
+                    SetFocus(panel.table);
+                    continue;
+                }
+            }
             if (!IsDialogMessageW(panel.window,&msg)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
         }
         ULONGLONG now = GetTickCount64();

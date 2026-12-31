@@ -34,7 +34,11 @@ static inline Color background(Canvas *c, uint32_t px) {
 
 static inline void blend(Canvas *c, uint32_t *px, Color ink, float cov) {
     float alpha = ink.w * cov;
-    if (alpha > 0.0005f) *px = pack(c, ink * cov + background(c, *px) * (1.f - alpha));
+    if (alpha > 0.0005f) {
+        Color out = ink * cov;
+        if (alpha != 1) out += background(c, *px) * (1.f - alpha);
+        *px = pack(c, out);
+    }
 }
 
 typedef struct {
@@ -102,6 +106,29 @@ static inline float rounded_distance(Point p, Point half, Color radii, bool smoo
     return sqrtf(x*x + y*y) - r;
 }
 
+// Both startup and dashboard normally begin with an opaque root. Skip the
+// theme clear and default rail only when the existing flat span covers the DIB.
+static bool quad_clears_canvas(Canvas *c, QuadInst q, unsigned first_band) {
+    if (q.kind != 0 || (q.flags & UI_FLAG_OVERLAY) || ui_draw_band(q.flags) != first_band ||
+        !inst_clip_ok(q.flags, c->clip_count) || !(q.rect.z > 0 && q.rect.w > 0)) return false;
+    snap_hairline_quads(&q, 1, c->kx, c->ky);
+    if (q.rect.x != 0 || q.rect.y != 0 || q.rect.z != c->gpu.width_pt ||
+        q.rect.w != c->gpu.height_pt || unpack4(q.fill).w != 1 ||
+        peak(unpack4(q.radii)) != 0 || unpack4(q.border).x != 0) return false;
+    ClipRect clip = (q.flags & UI_FLAG_CLIP_INDEX) ? clip_at(c, q.flags >> 16) : (ClipRect){.rect=q.clip};
+    Bounds b = bounds(c, 0, 0, q.rect.z, q.rect.w, clip);
+    return !b.rounded && !b.left && !b.top && b.right == (int)c->gpu.px_w &&
+           b.bottom == (int)c->gpu.px_h && (b.bottom - .5f) / c->ky <= q.rect.w;
+}
+
+typedef struct { int left, right; } QuadSpan;
+
+static QuadSpan quad_span(Canvas *c, Bounds b, float left, float right, float edge) {
+    int l = bound(ceilf((left + edge) * c->kx - .5f), c->gpu.px_w);
+    int r = bound(floorf((right - edge) * c->kx + .5f), c->gpu.px_w);
+    return (QuadSpan){ l < b.left ? b.left : l, r > b.right ? b.right : r };
+}
+
 static void draw_quad(Canvas *c, QuadInst q) {
     if (!(q.rect.z > 0 && q.rect.w > 0)) return;
     snap_hairline_quads(&q, 1, c->kx, c->ky);
@@ -113,6 +140,7 @@ static void draw_quad(Canvas *c, QuadInst q) {
     ClipRect clip = (q.flags & UI_FLAG_CLIP_INDEX) ? clip_at(c, q.flags >> 16) : (ClipRect){.rect=q.clip};
     Point lo = q.rect.xy, hi = lo + q.rect.zw;
     Bounds b = bounds(c, lo.x-pad, lo.y-pad, hi.x+pad, hi.y+pad, clip);
+    if (b.left >= b.right || b.top >= b.bottom) return;
     Point half = q.rect.zw * .5f, center = lo + half;
     float scale = c->gpu.scale, rmax = peak(radii);
     uint32_t solid = pack(c, fill);
@@ -120,24 +148,22 @@ static void draw_quad(Canvas *c, QuadInst q) {
     bool flat = !b.rounded && q.kind == 0 && fill.w >= 1;
     float inset = (bw > .01f ? bw : 0) + .5f/scale;
     if (rmax <= .01f && bw <= .01f) inset = 0;
+    QuadSpan empty = {b.right, b.right}, middle = empty, corner = empty;
+    if (flat) {
+        middle = quad_span(c, b, lo.x, hi.x, inset);
+        if (rmax > inset) corner = quad_span(c, b, lo.x, hi.x, rmax + inset);
+    }
     for (int y = b.top; y < b.bottom; y++) {
         uint32_t *row = c->pixels + (size_t)y * c->gpu.px_w;
         float py = (y + .5f) / c->ky;
         float dy = fminf(py-lo.y, hi.y-py);
-        int l = b.right, r = b.right;
-        if (flat && dy >= inset) {
-            float edge = dy >= rmax ? inset : rmax + inset;
-            l = bound(ceilf((lo.x + edge) * c->kx - .5f), c->gpu.px_w);
-            r = bound(floorf((hi.x - edge) * c->kx + .5f), c->gpu.px_w);
-            if (l < b.left) l = b.left;
-            if (r > b.right) r = b.right;
-        }
+        QuadSpan span = dy >= inset ? (dy >= rmax ? middle : corner) : empty;
         for (int x = b.left; x < b.right;) {
-            if (x == l && r > l) {
-                for (; x < r; x++) row[x] = solid;
+            if (x == span.left && span.right > span.left) {
+                for (; x < span.right; x++) row[x] = solid;
                 continue;
             }
-            Point pt = sample_at(c, x, y), p = pt - center;
+            Point pt = {(x + .5f) / c->kx, py}, p = pt - center;
             float d = rounded_distance(p, half, radii, (q.flags & 1) != 0);
             float cov = rmax > .01f ? sat(.5f - d*scale) : (float)(d <= 0);
             Color color = fill;
@@ -183,11 +209,12 @@ static void draw_triangle(Canvas *c, const TriInst *tri) {
             float w[3], cov = 1;
             for (int i = 0; i < 3; i++) {
                 float d = sign * cross(e[i], pt-v[i]);
-                w[i] = fmaxf(0, d);
                 if (tri->meta[1] & (8u << i)) {
                     bool top = e[i].y*sign < 0 || (e[i].y == 0 && e[i].x*sign > 0);
                     if (d < 0 || (d == 0 && !top)) cov = 0;
                 } else cov = fminf(cov, .5f + d*k[i]);
+                if (cov <= 0) break;
+                w[i] = fmaxf(0, d);
             }
             if (cov <= 0) continue;
             Color ink = (a*w[1] + mid*w[2] + z*w[0]) / (w[0]+w[1]+w[2]);
@@ -277,8 +304,10 @@ static const float *transfer_table(Canvas *c, Color col, uint32_t pol, uint32_t 
         float weight = pol == 1 ? 0 : pol == 2 ? 1 : t*t*(3-2*t);
         for (int j = 0; j < 256; j++) {
             float a = j/255.f;
-            table[j] = (1-weight)*glyph_transfer(a, lum, ink, .94f, gamma)
-                     + weight*glyph_transfer(a, lum, ink, .06f, gamma);
+            if (weight == 0) table[j] = glyph_transfer(a, lum, ink, .94f, gamma);
+            else if (weight == 1) table[j] = glyph_transfer(a, lum, ink, .06f, gamma);
+            else table[j] = (1-weight)*glyph_transfer(a, lum, ink, .94f, gamma)
+                          + weight*glyph_transfer(a, lum, ink, .06f, gamma);
         }
     }
     return table;
@@ -309,21 +338,26 @@ static void draw_glyph(Canvas *c, const GlyphInst *gl, const uint8_t *atlas, con
     unsigned offset = (unsigned)uv.y * UI_ATLAS_DIM + (unsigned)uv.x;
     atlas += offset;
     if (ct) ct += 4*offset;
+    unsigned red = c->bgr ? 2 : 0, blue = 2 - red;
     for (int y = b.top; y < b.bottom; y++) {
         uint32_t *row = c->pixels + (size_t)y*c->gpu.px_w;
-        for (int x = b.left; x < b.right; x++) {
-            Point pt = sample_at(c,x,y);
-            float cov = clip_alpha(c,&b,pt);
-            if (feather && clip.rect.w > 0) {
-                float dy = pt.y - clip.rect.y;
-                cov *= sat(fminf(dy,clip.rect.w-dy)*64/feather);
-            }
+        float py = (y + .5f) / c->ky;
+        float fade = 1;
+        if (feather && clip.rect.w > 0) {
+            float dy = py - clip.rect.y;
+            fade = sat(fminf(dy,clip.rect.w-dy)*64/feather);
+            if (fade <= 0) continue;
+        }
+        // Pixel-aligned glyphs walk consecutive atlas texels, even if clipped.
+        unsigned ix = exact ? (unsigned)(y-origin.y)*UI_ATLAS_DIM + (unsigned)(b.left-origin.x) : 0;
+        for (int x = b.left; x < b.right; x++, ix++) {
+            float cov = fade;
+            if (b.rounded) cov *= clip_alpha(c, &b, (Point){(x + .5f) / c->kx, py});
             if (cov <= 0) continue;
-            unsigned ix = (unsigned)(y-origin.y)*UI_ATLAS_DIM + (unsigned)(x-origin.x);
             if (ct) {
                 const uint8_t *p = ct + ix*4;
                 if (!(p[0] | p[1] | p[2])) continue;
-                Color mask = {lut[p[c->bgr ? 2 : 0]],lut[p[1]],lut[p[c->bgr ? 0 : 2]],1};
+                Color mask = {lut[p[red]], lut[p[1]], lut[p[blue]], 1};
                 mask *= cov;
                 row[x] = pack(c, col*mask + background(c,row[x])*(1.f - col.w*mask));
             } else if (exact) {

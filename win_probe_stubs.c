@@ -40,6 +40,7 @@ uint64_t bwinfo_win_inventory_ready(void) { return 1; }
 void bwinfo_win_close_inventory(void) {}
 
 uint64_t bwinfo_win_panel_open(uint64_t hidden) { (void)hidden; return 0; }
+uint64_t bwinfo_win_panel_query(uint8_t *buf, size_t len) { (void)buf; (void)len; return 0; }
 void bwinfo_win_panel_show(const uint8_t *title, size_t title_len, const uint8_t *summary, size_t summary_len,
                             const uint8_t *body, size_t body_len, uint64_t flags) {
     (void)title; (void)title_len;

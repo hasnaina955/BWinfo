@@ -2,13 +2,17 @@ namespace bwinfo
 
 // Device labels and descriptions are external input. Keep spreadsheet formulas
 // inert, while allowing genuine negative numeric values such as temperatures.
-priv fn csv_field(value: str) -> str {
-    let text = value.trim_start()
+priv fn csv_field(mut out: std.text.Builder, value: str) {
+    let text = value.trim_view()
     let protect = text.starts_with("=") || text.starts_with("@") ||
-        ((text.starts_with("-") || text.starts_with("+")) && (try std.num.parse_f64(text)).is_err())
-    let prefix = if protect { "'" } else { "" }
-    let escaped = value.replace("\"", "\"\"")
-    "\"$prefix$escaped\""
+        ((text.starts_with("-") || text.starts_with("+")) && (try std.num.parse_f64(value.trim_start())).is_err())
+    out.push_str(if protect { "\"'" } else { "\"" })
+    if value.contains("\"") {
+        out.push_str(value.replace("\"", "\"\""))
+    } else {
+        out.push_str(value)
+    }
+    out.push_str("\"")
 }
 
 priv fn csv_metric(mut out: std.text.Builder, prefix: str, metric: SensorInfo, alert: bool) {
@@ -17,18 +21,23 @@ priv fn csv_metric(mut out: std.text.Builder, prefix: str, metric: SensorInfo, a
     let end = std.text.skip_bytes(reading, 0) { b => (b >= 48 && b <= 57) || b == 46 || b == 45 || b == 43 }
     let number = reading[0..end]
     let numeric = !number.is_empty() && (try std.num.parse_f64(number)).is_ok()
-    let value = if numeric { number.clone() } else { reading.clone() }
-    let unit = if numeric { reading[end..reading.len()].trim() } else { "" }
     out.push_str(prefix)
-    out.push_str(csv_field(metric.name))
+    csv_field(mut out, metric.name)
     out.push_str(",")
-    out.push_str(csv_field(metric.kind))
+    csv_field(mut out, metric.kind)
     out.push_str(",")
-    out.push_str(csv_field(metric.label))
+    csv_field(mut out, metric.label)
     out.push_str(",")
-    out.push_str(csv_field(value))
-    out.push_str(",")
-    out.push_str(csv_field(unit))
+    if numeric {
+        // The validated number cannot contain quotes or a spreadsheet formula.
+        out.push_str("\"")
+        out.push_str(number)
+        out.push_str("\",")
+        csv_field(mut out, reading[end..reading.len()].trim_view())
+    } else {
+        csv_field(mut out, reading)
+        out.push_str(",\"\"")
+    }
     out.push_str(if alert { ",1\r\n" } else { ",0\r\n" })
 }
 

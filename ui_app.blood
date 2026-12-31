@@ -225,22 +225,11 @@ priv fn find_sensor_value(sensors: Vec<SensorInfo>, kind: str, label_substr: str
 }
 
 /// Extract normalized `[0, 1]` telemetry samples for the oscilloscope traces.
-priv fn cpu_sample_ratio(r: HwReport) -> f32 {
-    let load_str = find_sensor_value(r.sensors, "cpu-load", "")
-    if !load_str.is_empty() {
-        return ui.clamp01(parse_leading_f32(load_str) / 100.0)
-    }
+priv fn cpu_sample_ratio(r: HwReport, measured: bool, load: f32) -> f32 {
+    if measured { return ui.clamp01(load / 100.0) }
     let load1 = parse_leading_f32(r.system.load_1)
     let threads = if r.cpu.logical_threads > 0 { r.cpu.logical_threads.to_f32() } else { 1.0 }
     ui.clamp01(load1 / threads)
-}
-
-priv fn gpu_sample_ratio(r: HwReport) -> f32 {
-    let gload = find_sensor_value(r.sensors, "gpu-load", "")
-    if !gload.is_empty() {
-        return ui.clamp01(parse_leading_f32(gload) / 100.0)
-    }
-    0.0
 }
 
 priv fn mem_sample_ratio(r: HwReport) -> f32 {
@@ -316,11 +305,39 @@ priv fn stat_value(kind: str, value: f32) -> str {
     "${sign}${scaled / 1000u64}.${pad}${frac}"
 }
 
-pub fn update_sensor_stats(mut stats: Map<str, SensorStat>, sensors: Vec<SensorInfo>) {
+@derive(Copy)
+priv struct PollSummary {
+    cpu_measured: bool = false,
+    gpu_measured: bool = false,
+    cpu: f32 = -1.0,
+    gpu: f32 = 0.0,
+    temperature: f32 = -1000.0,
+}
+
+// Share one parse per reading across history, alerts and the session ledger.
+// Match find_sensor_value: the first CPU/GPU row wins even if its value is empty.
+priv fn collect_readings(mut stats: Map<str, SensorStat>, sensors: Vec<SensorInfo>) -> PollSummary {
+    let sample = PollSummary {}
+    let cpu_seen = false
+    let gpu_seen = false
     for sn in sensors {
-        if sn.kind.ends_with("-info") { continue }
+        let info = sn.kind.ends_with("-info")
+        let thermal = sensor_matches_filter(sn.kind, 1u64)
+        if info && !thermal { continue }
+        let number = reading_number(sn.value)
+        if !cpu_seen && sn.kind == "cpu-load" {
+            cpu_seen = true
+            sample.cpu_measured = !sn.value.is_empty()
+            sample.cpu = number ?? -1.0
+        } else if !gpu_seen && sn.kind == "gpu-load" {
+            gpu_seen = true
+            sample.gpu_measured = !sn.value.is_empty()
+            sample.gpu = number ?? 0.0
+        }
+        let .Some(v) = number else { continue }
+        if thermal && v > sample.temperature { sample.temperature = v }
+        if info { continue }
         let key = sensor_id(sn)
-        let .Some(v) = reading_number(sn.value) else { continue }
         match stats.get_view(key) {
             .Some(prev) => {
                 let lo = if v < prev.min_v { v } else { prev.min_v }
@@ -334,33 +351,27 @@ pub fn update_sensor_stats(mut stats: Map<str, SensorStat>, sensors: Vec<SensorI
             }
         }
     }
+    sample
 }
 
-priv fn sensor_dot_color(p: Pal, kind: str, val: str) -> ui.Color {
+pub fn update_sensor_stats(mut stats: Map<str, SensorStat>, sensors: Vec<SensorInfo>) {
+    let _ = collect_readings(mut stats, sensors)
+}
+
+priv fn sensor_meter(p: Pal, kind: str, val: str) -> (f32, ui.Color) {
     if kind.contains("temp") || kind == "thermal" {
         let c = parse_leading_f32(val)
-        if c >= 80.0 { p.crimson } else if c >= 65.0 { p.warn } else { p.ok }
+        let color = if c >= 80.0 { p.crimson } else if c >= 65.0 { p.warn } else { p.ok }
+        (ui.clamp01(c / 100.0), color)
     } else if kind.contains("load") || kind.contains("usage") {
         let pct = parse_leading_f32(val)
-        if pct >= 90.0 { p.crimson } else if pct >= 70.0 { p.warn } else { p.ok }
-    } else if kind.contains("power") {
-        p.crimson
-    } else if kind.contains("fan") {
-        p.link
-    } else {
-        p.dim
-    }
-}
-
-priv fn sensor_bar_ratio(kind: str, val: str) -> f32 {
-    if kind.contains("temp") || kind == "thermal" {
-        ui.clamp01(parse_leading_f32(val) / 100.0)
-    } else if kind.contains("load") || kind.contains("usage") {
-        ui.clamp01(parse_leading_f32(val) / 100.0)
+        let color = if pct >= 90.0 { p.crimson } else if pct >= 70.0 { p.warn } else { p.ok }
+        (ui.clamp01(pct / 100.0), color)
     } else if kind.contains("vram") {
-        sensor_ratio_from_pair(val)
+        let color = if kind.contains("power") { p.crimson } else if kind.contains("fan") { p.link } else { p.dim }
+        (sensor_ratio_from_pair(val), color)
     } else {
-        0.0
+        (0.0, p.dim)
     }
 }
 
@@ -765,21 +776,22 @@ priv fn hottest(sensors: Vec<SensorInfo>) -> f32 {
 priv fn draw_summary(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
     let r = s.report
     let active = find_sensor_value(r.sensors, "cpu-load", "")
+    let cpu = cpu_sample_ratio(r, !active.is_empty(), parse_leading_f32(active))
     let gpu = find_sensor_value(r.sensors, "gpu-load", "")
     let temp = hottest(r.sensors)
     let wide = v.width() >= 1100.0
     let memory = mem_sample_ratio(r)
     v.row("tiles", ui.Box { gap: 14.0 }) { mut v =>
         summary_tile(mut v, "cpu", p, if active.is_empty() { "Load per thread" } else { "CPU usage" },
-            fmt_pct_ratio(cpu_sample_ratio(r)), "${r.cpu.physical_cores} cores  /  ${r.cpu.logical_threads} threads",
-            cpu_sample_ratio(r), p.crimson, 1u64)
+            fmt_pct_ratio(cpu), "${r.cpu.physical_cores} cores  /  ${r.cpu.logical_threads} threads",
+            cpu, p.crimson, 1u64)
         summary_tile(mut v, "mem", p, "Memory", fmt_pct_ratio(memory),
             "${format_kib(r.memory.used_kb)} / ${format_kib(r.memory.total_kb)}", memory, p.link, 4u64)
         if !gpu.is_empty() {
             let power = find_sensor_value(r.sensors, "gpu-power", "")
             let clock = find_sensor_value(r.sensors, "gpu-clock", "Core")
             let detail = if !power.is_empty() { "Board power  $power" } else if !clock.is_empty() { "Core  $clock" } else { "Graphics engine" }
-            summary_tile(mut v, "gpu", p, "GPU usage", gpu, detail, gpu_sample_ratio(r), p.ok, 1u64)
+            summary_tile(mut v, "gpu", p, "GPU usage", gpu, detail, ui.clamp01(parse_leading_f32(gpu) / 100.0), p.ok, 1u64)
         } else {
             let online = 0u64
             for adapter in r.network {
@@ -955,9 +967,8 @@ priv fn sensor_id(sn: SensorInfo) -> str {
     "${sn.name}:${sn.kind}"
 }
 
-priv fn sensor_sort_value(s: UiState, sn: SensorInfo) -> f32 {
-    if s.sort_column <= 1u64 { return parse_leading_f32(sn.value) }
-    let .Some(stat) = s.sensor_stats.get_view(sensor_id(sn)) else { return 0.0 }
+priv fn sensor_stat_key(s: UiState, id: str) -> f32 {
+    let .Some(stat) = s.sensor_stats.get_view(id) else { return 0.0 }
     if s.sort_column == 2u64 { stat.min_v }
     else if s.sort_column == 3u64 { stat.max_v }
     else { stat.mean }
@@ -965,27 +976,36 @@ priv fn sensor_sort_value(s: UiState, sn: SensorInfo) -> f32 {
 
 priv fn sensor_rows(s: UiState) -> Vec<u64> {
     let indices: Vec<u64> = []
+    let pins = s.sensor_filter == 6u64
+    if pins && s.pinned.len() == 0u64 { return indices }
+    let sorted: Vec<(u64, f32)> = []
+    let ordered = true
     for i in 0u64..s.report.sensors.len() {
         let sn = s.report.sensors[i]
         // Text-only inventory is displayed in full on the System page.
         if sn.kind.ends_with("-info") { continue }
-        if s.sensor_filter == 6u64 {
-            if !s.pinned.contains(sensor_id(sn)) { continue }
-        } else if !sensor_matches_filter(sn.kind, s.sensor_filter) { continue }
-        indices.push(i)
+        if !pins && !sensor_matches_filter(sn.kind, s.sensor_filter) { continue }
+        if s.sort_column == 0u64 {
+            if !pins || s.pinned.contains(sensor_id(sn)) { indices.push(i) }
+            continue
+        }
+        let id = if pins || s.sort_column > 1u64 { sensor_id(sn) } else { "" }
+        if pins && !s.pinned.contains(id) { continue }
+        let value = if s.sort_column == 1u64 { parse_leading_f32(sn.value) } else { sensor_stat_key(s, id) }
+        let key = if s.descending { -value } else { value }
+        if ordered && !sorted.is_empty() && sorted[sorted.len() - 1u64].1 > key { ordered = false }
+        sorted.push((i, key))
     }
-    if s.sort_column == 0u64 { return indices }
-    let sorted: Vec<(u64, f32)> = []
-    for i in indices {
-        let value = sensor_sort_value(s, s.report.sensors[i])
-        sorted.push((i, if s.descending { -value } else { value }))
+    if sorted.is_empty() { return indices }
+    // Stable ties retain report order. Monotonic and all-equal columns need no sort.
+    if !ordered {
+        sorted.sort_by(|x: (u64, f32), y: (u64, f32)| -> std.Ordering {
+            if x.1 < y.1 { .Less }
+            else if x.1 > y.1 { .Greater }
+            else { .Equal }
+        })
     }
-    sorted.sort_by(|x: (u64, f32), y: (u64, f32)| -> std.Ordering {
-        if x.1 < y.1 { .Less }
-        else if x.1 > y.1 { .Greater }
-        else { .Equal }
-    })
-    indices.clear()
+    indices = Vec.with_capacity<u64>(sorted.len())
     for row in sorted { indices.push(row.0) }
     indices
 }
@@ -1103,9 +1123,9 @@ priv fn draw_sensors(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
                                 v.text("id", compact_text("${sn.name}  /  ${sn.kind}", chars), source)
                             }
                             if wide {
-                                let ratio = sensor_bar_ratio(sn.kind, sn.value)
+                                let (ratio, color) = sensor_meter(p, sn.kind, sn.value)
                                 if ratio > 0.0 {
-                                    meter_bar_wide(mut v, "level", ratio, sensor_dot_color(p, sn.kind, sn.value), p, 74.0, 4.0)
+                                    meter_bar_wide(mut v, "level", ratio, color, p, 74.0, 4.0)
                                 } else { v.spacer("blank", .Fixed(74.0), .Hug) }
                             }
                             let st = s.sensor_stats.get_view(id)
@@ -1358,8 +1378,7 @@ priv fn alert_count(s: UiState) -> u64 {
     n
 }
 
-priv fn update_alerts(mut s: UiState) {
-    let readings = alert_readings(s.report)
+priv fn update_alerts(mut s: UiState, readings: [f32; 3]) {
     for i in 0u64..3u64 {
         let above = readings[i] >= s.limits[i].to_f32()
         if above && !s.above[i] { s.spikes[i] += 1u64 }
@@ -1576,21 +1595,22 @@ priv fn load_live_report(root: str, include_loop: bool) -> HwReport needs { std.
 }
 
 priv fn record_readings(mut s: UiState) {
+    let sample = collect_readings(mut s.sensor_stats, s.report.sensors)
     // Never mix measured CPU utilization with load-average-per-thread samples.
-    let measured = !find_sensor_value(s.report.sensors, "cpu-load", "").is_empty()
-    if measured != s.cpu_measured {
+    if sample.cpu_measured != s.cpu_measured {
         s.cpu_hist.clear()
-        s.cpu_measured = measured
+        s.cpu_measured = sample.cpu_measured
     }
-    push_history(mut s.cpu_hist, cpu_sample_ratio(s.report))
-    push_history(mut s.mem_hist, mem_sample_ratio(s.report))
-    if find_sensor_value(s.report.sensors, "gpu-load", "").is_empty() {
+    let memory = mem_sample_ratio(s.report)
+    push_history(mut s.cpu_hist, cpu_sample_ratio(s.report, sample.cpu_measured, sample.cpu))
+    push_history(mut s.mem_hist, memory)
+    if !sample.gpu_measured {
         s.gpu_hist.clear()
     } else {
-        push_history(mut s.gpu_hist, gpu_sample_ratio(s.report))
+        push_history(mut s.gpu_hist, sample.gpu / 100.0)
     }
-    update_sensor_stats(mut s.sensor_stats, s.report.sensors)
-    update_alerts(mut s)
+    let mem_pct = if s.report.memory.total_kb == 0u64 { -1.0 } else { memory * 100.0 }
+    update_alerts(mut s, [sample.temperature, sample.cpu, mem_pct])
 }
 
 priv fn handle_ui(mut s: UiState, msg: UiMsg) {
@@ -1642,7 +1662,8 @@ priv fn handle_ui(mut s: UiState, msg: UiMsg) {
             let max_limit = if index == 0u64 { 125u64 } else { 100u64 }
             if raise { s.limits[index] = std.num.min(max_limit, s.limits[index] + 5u64) }
             else if s.limits[index] > 5u64 { s.limits[index] -= 5u64 }
-            update_alerts(mut s)
+            let readings = alert_readings(s.report)
+            update_alerts(mut s, readings)
         }
     }
 }
@@ -1725,7 +1746,14 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
         for i in 0u64..n {
             if i > 0u64 { std.sys.Clock.sleep(std.time.millis(50)) }
             refresh_monitored(mut state.report, opts.root, mut prev, std.sys.Clock.now())
-            record_readings(mut state)
+            // A ledger screenshot needs all samples for its statistics, but only
+            // the final sample drives the visible alert badge. Charts and the
+            // Alerts page still consume every sample, including crossings.
+            if screenshot && !opts.overlay && state.tab == 1u64 && i + 1u64 < n {
+                update_sensor_stats(mut state.sensor_stats, state.report.sensors)
+            } else {
+                record_readings(mut state)
+            }
         }
     } else if !replay && !starting {
         record_readings(mut state)

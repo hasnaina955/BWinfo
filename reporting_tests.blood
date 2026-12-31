@@ -49,6 +49,39 @@ test "NDJSON logs complete samples and sends alert transitions to stderr" {
     }
 }
 
+test "published snapshot matches the final NDJSON report and replays after blank lines" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Clock.Test, bwinfo.WinProbe } {
+        write_mock("/proc/meminfo", "MemTotal: 10000 kB\nMemAvailable: 1000 kB\n")?
+        let cfg = parse_args(["--ndjson", "--publish", "/state.json", "--watch", "100", "--count", "2", "--alert-memory", "90"])
+        assert run_cli_native(move cfg, false) == 3
+        let snapshot = std.sys.Fs.read_text("/state.json")?
+        let output = std.sys.Stdio.Capture.stdout_text()?
+        let lines = output.trim().lines()
+        assert lines.len() == 2
+        assert lines[1].ends_with("\"report\":$snapshot}")
+        let frame = std.json.decode<RecordedSample>(lines[1])?
+        assert frame.sample == 2 && frame.alerts.len() == 1
+        assert frame.report.memory.used_kb == 9000
+        write_mock("/run.ndjson", " \r\n$output\t\n")?
+        let rows = load_recording("/run.ndjson")
+        assert rows.len() == 2 && rows[0] == lines[0] && rows[1] == lines[1]
+    }
+}
+
+test "CSV preserves signed readings, escapes formulas and keeps first matching rule" {
+    let cfg = parse_args(["--csv", "--sensors", "--above", "thermal=80", "--below", "thermal=-5", "--below", "thermal=0"])
+    assert cfg.error.is_empty()
+    let r = empty_hw_report()
+    r.sensors = [
+        SensorInfo { name: " @cpu", kind: "thermal", label: "温度", value: "-6.5 °C" },
+        SensorInfo { name: "case", kind: "thermal", label: "+SUM(1)", value: "-bad" },
+    ]
+    let alerts = monitor_alerts(r, cfg)
+    assert alerts.len() == 1 && alerts[0].limit == "< -5"
+    let csv = render_csv(r, cfg, 2, "now")
+    assert csv == "now,2,\"' @cpu\",\"thermal\",\"温度\",\"-6.5\",\"°C\",1\r\nnow,2,\"case\",\"thermal\",\"'+SUM(1)\",\"'-bad\",\"\",0\r\n"
+}
+
 test "CSV quotes labels, header appears once, thermal limits do not trip alerts" {
     provide { std.sys.MemFs, std.sys.Env.Test } {
         let r = probe_all("/mock", false)

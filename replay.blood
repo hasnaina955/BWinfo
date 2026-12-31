@@ -13,8 +13,9 @@ priv struct RecordedSample {
 priv fn load_recording(path: str) -> Vec<str> needs { std.sys.Fs } {
     let .Some(file) = (try std.sys.Fs.read_text(path)).ok() else { return [] }
     let rows: Vec<str> = []
-    for row in file.lines() {
-        if !row.trim().is_empty() { rows.push(row.clone()) }
+    // Borrow lines while filtering so only the retained frames are copied.
+    for row in file.lines_views() {
+        if !row.trim_view().is_empty() { rows.push(row.to_owned()) }
     }
     rows
 }
