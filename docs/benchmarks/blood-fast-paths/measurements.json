@@ -1,0 +1,1773 @@
+{
+  "windowsSha256": {
+    "before": "9671e65d2de99c481beb1093d3efd38ac15ac072efdce28e9b29f6c218eed7a7",
+    "after": "f7c46f210b20c866fa37af3a262dcb9a0540230519695cfe9428b01b88be7f40"
+  },
+  "baseline": "18c80c8",
+  "candidate": "3dd5daa",
+  "panel": {
+    "before": [
+      {
+        "rows": 64,
+        "submitUs": 13930.6,
+        "throughPaintUs": 15290.8
+      },
+      {
+        "rows": 64,
+        "submitUs": 15498.2,
+        "throughPaintUs": 16955.8
+      },
+      {
+        "rows": 64,
+        "submitUs": 13501.7,
+        "throughPaintUs": 15409.7
+      },
+      {
+        "rows": 64,
+        "submitUs": 13623.4,
+        "throughPaintUs": 14994.3
+      },
+      {
+        "rows": 64,
+        "submitUs": 13891.9,
+        "throughPaintUs": 15327.6
+      },
+      {
+        "rows": 64,
+        "submitUs": 15042.6,
+        "throughPaintUs": 16451.2
+      },
+      {
+        "rows": 64,
+        "submitUs": 13219.9,
+        "throughPaintUs": 14552.1
+      },
+      {
+        "rows": 64,
+        "submitUs": 14613.9,
+        "throughPaintUs": 15944.8
+      },
+      {
+        "rows": 64,
+        "submitUs": 13732.5,
+        "throughPaintUs": 15121.6
+      },
+      {
+        "rows": 64,
+        "submitUs": 15213.3,
+        "throughPaintUs": 17402.1
+      },
+      {
+        "rows": 64,
+        "submitUs": 14523.9,
+        "throughPaintUs": 16156.2
+      },
+      {
+        "rows": 64,
+        "submitUs": 17063.6,
+        "throughPaintUs": 19266.0
+      },
+      {
+        "rows": 64,
+        "submitUs": 14317.2,
+        "throughPaintUs": 15629.1
+      },
+      {
+        "rows": 64,
+        "submitUs": 13700.7,
+        "throughPaintUs": 15183.3
+      },
+      {
+        "rows": 64,
+        "submitUs": 14674.8,
+        "throughPaintUs": 16702.6
+      },
+      {
+        "rows": 4096,
+        "submitUs": 701549.4,
+        "throughPaintUs": 702819.6
+      },
+      {
+        "rows": 4096,
+        "submitUs": 725174.1,
+        "throughPaintUs": 726853.0
+      },
+      {
+        "rows": 4096,
+        "submitUs": 739576.6,
+        "throughPaintUs": 741309.7
+      },
+      {
+        "rows": 4096,
+        "submitUs": 690410.6,
+        "throughPaintUs": 691669.6
+      },
+      {
+        "rows": 4096,
+        "submitUs": 657940.0,
+        "throughPaintUs": 659327.8
+      },
+      {
+        "rows": 4096,
+        "submitUs": 716185.9,
+        "throughPaintUs": 717563.7
+      },
+      {
+        "rows": 4096,
+        "submitUs": 768791.8,
+        "throughPaintUs": 770189.6
+      },
+      {
+        "rows": 4096,
+        "submitUs": 714905.7,
+        "throughPaintUs": 716363.0
+      },
+      {
+        "rows": 4096,
+        "submitUs": 782928.7,
+        "throughPaintUs": 784373.4
+      },
+      {
+        "rows": 4096,
+        "submitUs": 987211.5,
+        "throughPaintUs": 988605.1
+      },
+      {
+        "rows": 4096,
+        "submitUs": 788675.8,
+        "throughPaintUs": 790459.3
+      },
+      {
+        "rows": 4096,
+        "submitUs": 779520.2,
+        "throughPaintUs": 780796.1
+      },
+      {
+        "rows": 4096,
+        "submitUs": 678112.4,
+        "throughPaintUs": 679419.1
+      },
+      {
+        "rows": 4096,
+        "submitUs": 810017.2,
+        "throughPaintUs": 811716.4
+      },
+      {
+        "rows": 4096,
+        "submitUs": 688302.2,
+        "throughPaintUs": 689649.8
+      },
+      {
+        "rows": 64,
+        "submitUs": 43732.2,
+        "throughPaintUs": 46389.6
+      },
+      {
+        "rows": 64,
+        "submitUs": 16208.6,
+        "throughPaintUs": 17588.3
+      },
+      {
+        "rows": 64,
+        "submitUs": 17085.0,
+        "throughPaintUs": 19085.9
+      },
+      {
+        "rows": 64,
+        "submitUs": 14932.9,
+        "throughPaintUs": 16446.0
+      },
+      {
+        "rows": 64,
+        "submitUs": 15016.8,
+        "throughPaintUs": 16352.7
+      },
+      {
+        "rows": 64,
+        "submitUs": 13251.0,
+        "throughPaintUs": 14494.4
+      },
+      {
+        "rows": 64,
+        "submitUs": 13373.2,
+        "throughPaintUs": 14796.9
+      },
+      {
+        "rows": 64,
+        "submitUs": 13179.0,
+        "throughPaintUs": 14463.4
+      },
+      {
+        "rows": 64,
+        "submitUs": 13209.3,
+        "throughPaintUs": 14431.4
+      },
+      {
+        "rows": 64,
+        "submitUs": 12739.9,
+        "throughPaintUs": 14021.8
+      },
+      {
+        "rows": 64,
+        "submitUs": 12770.3,
+        "throughPaintUs": 13993.7
+      },
+      {
+        "rows": 64,
+        "submitUs": 14661.9,
+        "throughPaintUs": 16525.8
+      },
+      {
+        "rows": 64,
+        "submitUs": 13317.5,
+        "throughPaintUs": 14672.1
+      },
+      {
+        "rows": 64,
+        "submitUs": 12846.3,
+        "throughPaintUs": 14119.9
+      },
+      {
+        "rows": 64,
+        "submitUs": 13015.5,
+        "throughPaintUs": 14357.6
+      },
+      {
+        "rows": 64,
+        "submitUs": 19482.5,
+        "throughPaintUs": 21498.9
+      },
+      {
+        "rows": 64,
+        "submitUs": 19648.7,
+        "throughPaintUs": 22139.8
+      },
+      {
+        "rows": 64,
+        "submitUs": 20187.7,
+        "throughPaintUs": 22755.7
+      },
+      {
+        "rows": 64,
+        "submitUs": 19827.2,
+        "throughPaintUs": 22265.6
+      },
+      {
+        "rows": 64,
+        "submitUs": 20713.8,
+        "throughPaintUs": 23301.0
+      },
+      {
+        "rows": 64,
+        "submitUs": 20704.8,
+        "throughPaintUs": 23076.9
+      },
+      {
+        "rows": 64,
+        "submitUs": 20786.1,
+        "throughPaintUs": 23024.7
+      },
+      {
+        "rows": 64,
+        "submitUs": 19612.6,
+        "throughPaintUs": 21951.0
+      },
+      {
+        "rows": 64,
+        "submitUs": 20061.3,
+        "throughPaintUs": 22325.4
+      },
+      {
+        "rows": 64,
+        "submitUs": 17742.0,
+        "throughPaintUs": 19846.0
+      },
+      {
+        "rows": 64,
+        "submitUs": 12391.8,
+        "throughPaintUs": 14407.0
+      },
+      {
+        "rows": 64,
+        "submitUs": 14309.6,
+        "throughPaintUs": 16408.0
+      },
+      {
+        "rows": 64,
+        "submitUs": 20132.4,
+        "throughPaintUs": 22504.5
+      },
+      {
+        "rows": 64,
+        "submitUs": 20618.3,
+        "throughPaintUs": 22476.7
+      },
+      {
+        "rows": 64,
+        "submitUs": 18200.8,
+        "throughPaintUs": 20287.1
+      },
+      {
+        "rows": 4096,
+        "submitUs": 862148.8,
+        "throughPaintUs": 864509.7
+      },
+      {
+        "rows": 4096,
+        "submitUs": 869558.3,
+        "throughPaintUs": 871315.3
+      },
+      {
+        "rows": 4096,
+        "submitUs": 774009.2,
+        "throughPaintUs": 776474.7
+      },
+      {
+        "rows": 4096,
+        "submitUs": 891564.6,
+        "throughPaintUs": 893642.4
+      },
+      {
+        "rows": 4096,
+        "submitUs": 863873.3,
+        "throughPaintUs": 865956.3
+      },
+      {
+        "rows": 4096,
+        "submitUs": 790873.1,
+        "throughPaintUs": 792629.9
+      },
+      {
+        "rows": 4096,
+        "submitUs": 744067.5,
+        "throughPaintUs": 745418.5
+      },
+      {
+        "rows": 4096,
+        "submitUs": 859879.9,
+        "throughPaintUs": 862086.3
+      },
+      {
+        "rows": 4096,
+        "submitUs": 616839.1,
+        "throughPaintUs": 619209.4
+      },
+      {
+        "rows": 4096,
+        "submitUs": 649641.0,
+        "throughPaintUs": 651804.4
+      },
+      {
+        "rows": 4096,
+        "submitUs": 847144.9,
+        "throughPaintUs": 849495.2
+      },
+      {
+        "rows": 4096,
+        "submitUs": 859551.5,
+        "throughPaintUs": 861448.0
+      },
+      {
+        "rows": 4096,
+        "submitUs": 769879.8,
+        "throughPaintUs": 771122.0
+      },
+      {
+        "rows": 4096,
+        "submitUs": 699865.0,
+        "throughPaintUs": 701251.5
+      },
+      {
+        "rows": 4096,
+        "submitUs": 703553.0,
+        "throughPaintUs": 705122.4
+      },
+      {
+        "rows": 64,
+        "submitUs": 36638.5,
+        "throughPaintUs": 38765.5
+      },
+      {
+        "rows": 64,
+        "submitUs": 14580.8,
+        "throughPaintUs": 16000.9
+      },
+      {
+        "rows": 64,
+        "submitUs": 17673.7,
+        "throughPaintUs": 19685.4
+      },
+      {
+        "rows": 64,
+        "submitUs": 14603.7,
+        "throughPaintUs": 16092.7
+      },
+      {
+        "rows": 64,
+        "submitUs": 13149.0,
+        "throughPaintUs": 14647.5
+      },
+      {
+        "rows": 64,
+        "submitUs": 15496.9,
+        "throughPaintUs": 16781.9
+      },
+      {
+        "rows": 64,
+        "submitUs": 13787.9,
+        "throughPaintUs": 15005.3
+      },
+      {
+        "rows": 64,
+        "submitUs": 13045.1,
+        "throughPaintUs": 14438.2
+      },
+      {
+        "rows": 64,
+        "submitUs": 16003.2,
+        "throughPaintUs": 17348.0
+      },
+      {
+        "rows": 64,
+        "submitUs": 13330.4,
+        "throughPaintUs": 14546.0
+      },
+      {
+        "rows": 64,
+        "submitUs": 12604.5,
+        "throughPaintUs": 13962.0
+      },
+      {
+        "rows": 64,
+        "submitUs": 12763.2,
+        "throughPaintUs": 14136.3
+      },
+      {
+        "rows": 64,
+        "submitUs": 12835.1,
+        "throughPaintUs": 14044.8
+      },
+      {
+        "rows": 64,
+        "submitUs": 14392.2,
+        "throughPaintUs": 15584.9
+      },
+      {
+        "rows": 64,
+        "submitUs": 14220.3,
+        "throughPaintUs": 15929.2
+      }
+    ],
+    "after": [
+      {
+        "rows": 64,
+        "submitUs": 550.5,
+        "throughPaintUs": 2221.0
+      },
+      {
+        "rows": 64,
+        "submitUs": 527.3,
+        "throughPaintUs": 2043.0
+      },
+      {
+        "rows": 64,
+        "submitUs": 564.3,
+        "throughPaintUs": 2380.6
+      },
+      {
+        "rows": 64,
+        "submitUs": 636.9,
+        "throughPaintUs": 2188.5
+      },
+      {
+        "rows": 64,
+        "submitUs": 980.9,
+        "throughPaintUs": 2685.4
+      },
+      {
+        "rows": 64,
+        "submitUs": 610.8,
+        "throughPaintUs": 2348.1
+      },
+      {
+        "rows": 64,
+        "submitUs": 693.6,
+        "throughPaintUs": 2591.5
+      },
+      {
+        "rows": 64,
+        "submitUs": 1119.0,
+        "throughPaintUs": 2779.7
+      },
+      {
+        "rows": 64,
+        "submitUs": 652.0,
+        "throughPaintUs": 2518.2
+      },
+      {
+        "rows": 64,
+        "submitUs": 678.8,
+        "throughPaintUs": 2397.0
+      },
+      {
+        "rows": 64,
+        "submitUs": 690.6,
+        "throughPaintUs": 2238.8
+      },
+      {
+        "rows": 64,
+        "submitUs": 646.3,
+        "throughPaintUs": 2431.4
+      },
+      {
+        "rows": 64,
+        "submitUs": 556.5,
+        "throughPaintUs": 2525.5
+      },
+      {
+        "rows": 64,
+        "submitUs": 671.8,
+        "throughPaintUs": 2481.0
+      },
+      {
+        "rows": 64,
+        "submitUs": 739.8,
+        "throughPaintUs": 2326.2
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1206.1,
+        "throughPaintUs": 2838.6
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1376.7,
+        "throughPaintUs": 3237.2
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1334.5,
+        "throughPaintUs": 3019.2
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1293.1,
+        "throughPaintUs": 3283.7
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1167.3,
+        "throughPaintUs": 2883.4
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1300.2,
+        "throughPaintUs": 3069.1
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1218.1,
+        "throughPaintUs": 2833.5
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1077.6,
+        "throughPaintUs": 2728.8
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1267.2,
+        "throughPaintUs": 2791.7
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1035.0,
+        "throughPaintUs": 2530.6
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1049.5,
+        "throughPaintUs": 2528.3
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1213.3,
+        "throughPaintUs": 2836.9
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1223.6,
+        "throughPaintUs": 2643.3
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1128.0,
+        "throughPaintUs": 2641.2
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1146.2,
+        "throughPaintUs": 2778.1
+      },
+      {
+        "rows": 64,
+        "submitUs": 898.4,
+        "throughPaintUs": 3591.8
+      },
+      {
+        "rows": 64,
+        "submitUs": 9480.1,
+        "throughPaintUs": 10643.6
+      },
+      {
+        "rows": 64,
+        "submitUs": 482.3,
+        "throughPaintUs": 1360.0
+      },
+      {
+        "rows": 64,
+        "submitUs": 424.1,
+        "throughPaintUs": 1884.8
+      },
+      {
+        "rows": 64,
+        "submitUs": 533.2,
+        "throughPaintUs": 1878.4
+      },
+      {
+        "rows": 64,
+        "submitUs": 583.3,
+        "throughPaintUs": 1924.2
+      },
+      {
+        "rows": 64,
+        "submitUs": 459.2,
+        "throughPaintUs": 1820.4
+      },
+      {
+        "rows": 64,
+        "submitUs": 607.0,
+        "throughPaintUs": 2210.3
+      },
+      {
+        "rows": 64,
+        "submitUs": 632.8,
+        "throughPaintUs": 2129.0
+      },
+      {
+        "rows": 64,
+        "submitUs": 449.9,
+        "throughPaintUs": 1336.3
+      },
+      {
+        "rows": 64,
+        "submitUs": 656.0,
+        "throughPaintUs": 5617.3
+      },
+      {
+        "rows": 64,
+        "submitUs": 524.1,
+        "throughPaintUs": 1767.2
+      },
+      {
+        "rows": 64,
+        "submitUs": 540.3,
+        "throughPaintUs": 1939.3
+      },
+      {
+        "rows": 64,
+        "submitUs": 518.6,
+        "throughPaintUs": 1969.8
+      },
+      {
+        "rows": 64,
+        "submitUs": 513.2,
+        "throughPaintUs": 1798.0
+      },
+      {
+        "rows": 64,
+        "submitUs": 686.8,
+        "throughPaintUs": 3455.4
+      },
+      {
+        "rows": 64,
+        "submitUs": 683.3,
+        "throughPaintUs": 2133.2
+      },
+      {
+        "rows": 64,
+        "submitUs": 2155.8,
+        "throughPaintUs": 4205.8
+      },
+      {
+        "rows": 64,
+        "submitUs": 688.0,
+        "throughPaintUs": 2461.4
+      },
+      {
+        "rows": 64,
+        "submitUs": 756.6,
+        "throughPaintUs": 2547.1
+      },
+      {
+        "rows": 64,
+        "submitUs": 683.4,
+        "throughPaintUs": 2137.7
+      },
+      {
+        "rows": 64,
+        "submitUs": 655.5,
+        "throughPaintUs": 2098.6
+      },
+      {
+        "rows": 64,
+        "submitUs": 665.5,
+        "throughPaintUs": 2155.0
+      },
+      {
+        "rows": 64,
+        "submitUs": 699.7,
+        "throughPaintUs": 2061.9
+      },
+      {
+        "rows": 64,
+        "submitUs": 654.5,
+        "throughPaintUs": 2203.6
+      },
+      {
+        "rows": 64,
+        "submitUs": 573.4,
+        "throughPaintUs": 1804.8
+      },
+      {
+        "rows": 64,
+        "submitUs": 1397.7,
+        "throughPaintUs": 4697.7
+      },
+      {
+        "rows": 64,
+        "submitUs": 938.2,
+        "throughPaintUs": 2978.1
+      },
+      {
+        "rows": 64,
+        "submitUs": 781.6,
+        "throughPaintUs": 2269.0
+      },
+      {
+        "rows": 64,
+        "submitUs": 702.2,
+        "throughPaintUs": 2149.3
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1084.1,
+        "throughPaintUs": 3720.0
+      },
+      {
+        "rows": 4096,
+        "submitUs": 989.1,
+        "throughPaintUs": 2371.9
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1218.6,
+        "throughPaintUs": 3062.0
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1175.5,
+        "throughPaintUs": 2842.4
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1323.4,
+        "throughPaintUs": 2911.3
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1605.2,
+        "throughPaintUs": 3359.1
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1460.4,
+        "throughPaintUs": 3220.8
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1318.7,
+        "throughPaintUs": 2996.5
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1248.0,
+        "throughPaintUs": 3040.1
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1182.1,
+        "throughPaintUs": 2739.1
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1240.6,
+        "throughPaintUs": 2902.7
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1342.5,
+        "throughPaintUs": 4026.0
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1530.1,
+        "throughPaintUs": 3543.0
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1129.7,
+        "throughPaintUs": 2583.8
+      },
+      {
+        "rows": 4096,
+        "submitUs": 1157.3,
+        "throughPaintUs": 2680.8
+      },
+      {
+        "rows": 64,
+        "submitUs": 598.8,
+        "throughPaintUs": 2432.5
+      },
+      {
+        "rows": 64,
+        "submitUs": 656.2,
+        "throughPaintUs": 2182.3
+      },
+      {
+        "rows": 64,
+        "submitUs": 654.4,
+        "throughPaintUs": 2435.0
+      },
+      {
+        "rows": 64,
+        "submitUs": 626.4,
+        "throughPaintUs": 2120.3
+      },
+      {
+        "rows": 64,
+        "submitUs": 605.6,
+        "throughPaintUs": 2241.2
+      },
+      {
+        "rows": 64,
+        "submitUs": 597.9,
+        "throughPaintUs": 2067.3
+      },
+      {
+        "rows": 64,
+        "submitUs": 667.9,
+        "throughPaintUs": 2391.2
+      },
+      {
+        "rows": 64,
+        "submitUs": 620.3,
+        "throughPaintUs": 2163.4
+      },
+      {
+        "rows": 64,
+        "submitUs": 739.2,
+        "throughPaintUs": 2512.1
+      },
+      {
+        "rows": 64,
+        "submitUs": 684.1,
+        "throughPaintUs": 2517.1
+      },
+      {
+        "rows": 64,
+        "submitUs": 590.2,
+        "throughPaintUs": 2096.3
+      },
+      {
+        "rows": 64,
+        "submitUs": 655.2,
+        "throughPaintUs": 2352.6
+      },
+      {
+        "rows": 64,
+        "submitUs": 668.3,
+        "throughPaintUs": 2158.7
+      },
+      {
+        "rows": 64,
+        "submitUs": 565.5,
+        "throughPaintUs": 2092.6
+      },
+      {
+        "rows": 64,
+        "submitUs": 2075.4,
+        "throughPaintUs": 3659.8
+      }
+    ]
+  },
+  "windowsCli": [
+    {
+      "mode": "memory",
+      "variant": "before",
+      "elapsedMs": 74.359,
+      "cpuMs": 46.875
+    },
+    {
+      "mode": "memory",
+      "variant": "after",
+      "elapsedMs": 61.633,
+      "cpuMs": 31.25
+    },
+    {
+      "mode": "memory",
+      "variant": "after",
+      "elapsedMs": 27.068,
+      "cpuMs": 31.25
+    },
+    {
+      "mode": "memory",
+      "variant": "before",
+      "elapsedMs": 28.936,
+      "cpuMs": 31.25
+    },
+    {
+      "mode": "memory",
+      "variant": "before",
+      "elapsedMs": 27.024,
+      "cpuMs": 31.25
+    },
+    {
+      "mode": "memory",
+      "variant": "after",
+      "elapsedMs": 27.204,
+      "cpuMs": 31.25
+    },
+    {
+      "mode": "memory",
+      "variant": "after",
+      "elapsedMs": 27.916,
+      "cpuMs": 15.625
+    },
+    {
+      "mode": "memory",
+      "variant": "before",
+      "elapsedMs": 28.124,
+      "cpuMs": 15.625
+    },
+    {
+      "mode": "cpu",
+      "variant": "before",
+      "elapsedMs": 29.15,
+      "cpuMs": 31.25
+    },
+    {
+      "mode": "cpu",
+      "variant": "after",
+      "elapsedMs": 28.717,
+      "cpuMs": 31.25
+    },
+    {
+      "mode": "cpu",
+      "variant": "after",
+      "elapsedMs": 28.311,
+      "cpuMs": 62.5
+    },
+    {
+      "mode": "cpu",
+      "variant": "before",
+      "elapsedMs": 26.925,
+      "cpuMs": 46.875
+    },
+    {
+      "mode": "cpu",
+      "variant": "before",
+      "elapsedMs": 26.986,
+      "cpuMs": 15.625
+    },
+    {
+      "mode": "cpu",
+      "variant": "after",
+      "elapsedMs": 27.438,
+      "cpuMs": 46.875
+    },
+    {
+      "mode": "cpu",
+      "variant": "after",
+      "elapsedMs": 27.081,
+      "cpuMs": 46.875
+    },
+    {
+      "mode": "cpu",
+      "variant": "before",
+      "elapsedMs": 27.464,
+      "cpuMs": 15.625
+    },
+    {
+      "mode": "json",
+      "variant": "before",
+      "elapsedMs": 1402.386,
+      "cpuMs": 1406.25,
+      "network": 3,
+      "sensors": 46,
+      "categories": [
+        "cache-info",
+        "cpu-clock",
+        "cpu-load",
+        "dimm-info",
+        "disk-busy-time",
+        "disk-error-entries",
+        "disk-media-errors",
+        "disk-power-cycles",
+        "disk-power-hours",
+        "disk-queue",
+        "disk-spare",
+        "disk-temp",
+        "disk-total-read",
+        "disk-total-written",
+        "disk-unsafe-shutdowns",
+        "disk-warning",
+        "disk-wear",
+        "display-info",
+        "gpu-clock",
+        "gpu-fan",
+        "gpu-load",
+        "gpu-power",
+        "gpu-temp",
+        "gpu-volt",
+        "gpu-vram",
+        "graphics-info"
+      ]
+    },
+    {
+      "mode": "json",
+      "variant": "after",
+      "elapsedMs": 1317.474,
+      "cpuMs": 1671.875,
+      "network": 3,
+      "sensors": 46,
+      "categories": [
+        "cache-info",
+        "cpu-clock",
+        "cpu-load",
+        "dimm-info",
+        "disk-busy-time",
+        "disk-error-entries",
+        "disk-media-errors",
+        "disk-power-cycles",
+        "disk-power-hours",
+        "disk-queue",
+        "disk-spare",
+        "disk-temp",
+        "disk-total-read",
+        "disk-total-written",
+        "disk-unsafe-shutdowns",
+        "disk-warning",
+        "disk-wear",
+        "display-info",
+        "gpu-clock",
+        "gpu-fan",
+        "gpu-load",
+        "gpu-power",
+        "gpu-temp",
+        "gpu-volt",
+        "gpu-vram",
+        "graphics-info"
+      ]
+    },
+    {
+      "mode": "json",
+      "variant": "after",
+      "elapsedMs": 1190.798,
+      "cpuMs": 1500.0,
+      "network": 3,
+      "sensors": 46,
+      "categories": [
+        "cache-info",
+        "cpu-clock",
+        "cpu-load",
+        "dimm-info",
+        "disk-busy-time",
+        "disk-error-entries",
+        "disk-media-errors",
+        "disk-power-cycles",
+        "disk-power-hours",
+        "disk-queue",
+        "disk-spare",
+        "disk-temp",
+        "disk-total-read",
+        "disk-total-written",
+        "disk-unsafe-shutdowns",
+        "disk-warning",
+        "disk-wear",
+        "display-info",
+        "gpu-clock",
+        "gpu-fan",
+        "gpu-load",
+        "gpu-power",
+        "gpu-temp",
+        "gpu-volt",
+        "gpu-vram",
+        "graphics-info"
+      ]
+    },
+    {
+      "mode": "json",
+      "variant": "before",
+      "elapsedMs": 1357.855,
+      "cpuMs": 1421.875,
+      "network": 3,
+      "sensors": 46,
+      "categories": [
+        "cache-info",
+        "cpu-clock",
+        "cpu-load",
+        "dimm-info",
+        "disk-busy-time",
+        "disk-error-entries",
+        "disk-media-errors",
+        "disk-power-cycles",
+        "disk-power-hours",
+        "disk-queue",
+        "disk-spare",
+        "disk-temp",
+        "disk-total-read",
+        "disk-total-written",
+        "disk-unsafe-shutdowns",
+        "disk-warning",
+        "disk-wear",
+        "display-info",
+        "gpu-clock",
+        "gpu-fan",
+        "gpu-load",
+        "gpu-power",
+        "gpu-temp",
+        "gpu-volt",
+        "gpu-vram",
+        "graphics-info"
+      ]
+    },
+    {
+      "mode": "json",
+      "variant": "before",
+      "elapsedMs": 1463.066,
+      "cpuMs": 1484.375,
+      "network": 3,
+      "sensors": 46,
+      "categories": [
+        "cache-info",
+        "cpu-clock",
+        "cpu-load",
+        "dimm-info",
+        "disk-busy-time",
+        "disk-error-entries",
+        "disk-media-errors",
+        "disk-power-cycles",
+        "disk-power-hours",
+        "disk-queue",
+        "disk-spare",
+        "disk-temp",
+        "disk-total-read",
+        "disk-total-written",
+        "disk-unsafe-shutdowns",
+        "disk-warning",
+        "disk-wear",
+        "display-info",
+        "gpu-clock",
+        "gpu-fan",
+        "gpu-load",
+        "gpu-power",
+        "gpu-temp",
+        "gpu-volt",
+        "gpu-vram",
+        "graphics-info"
+      ]
+    },
+    {
+      "mode": "json",
+      "variant": "after",
+      "elapsedMs": 1279.122,
+      "cpuMs": 1656.25,
+      "network": 3,
+      "sensors": 46,
+      "categories": [
+        "cache-info",
+        "cpu-clock",
+        "cpu-load",
+        "dimm-info",
+        "disk-busy-time",
+        "disk-error-entries",
+        "disk-media-errors",
+        "disk-power-cycles",
+        "disk-power-hours",
+        "disk-queue",
+        "disk-spare",
+        "disk-temp",
+        "disk-total-read",
+        "disk-total-written",
+        "disk-unsafe-shutdowns",
+        "disk-warning",
+        "disk-wear",
+        "display-info",
+        "gpu-clock",
+        "gpu-fan",
+        "gpu-load",
+        "gpu-power",
+        "gpu-temp",
+        "gpu-volt",
+        "gpu-vram",
+        "graphics-info"
+      ]
+    },
+    {
+      "mode": "json",
+      "variant": "after",
+      "elapsedMs": 1169.778,
+      "cpuMs": 1437.5,
+      "network": 3,
+      "sensors": 46,
+      "categories": [
+        "cache-info",
+        "cpu-clock",
+        "cpu-load",
+        "dimm-info",
+        "disk-busy-time",
+        "disk-error-entries",
+        "disk-media-errors",
+        "disk-power-cycles",
+        "disk-power-hours",
+        "disk-queue",
+        "disk-spare",
+        "disk-temp",
+        "disk-total-read",
+        "disk-total-written",
+        "disk-unsafe-shutdowns",
+        "disk-warning",
+        "disk-wear",
+        "display-info",
+        "gpu-clock",
+        "gpu-fan",
+        "gpu-load",
+        "gpu-power",
+        "gpu-temp",
+        "gpu-volt",
+        "gpu-vram",
+        "graphics-info"
+      ]
+    },
+    {
+      "mode": "json",
+      "variant": "before",
+      "elapsedMs": 1442.34,
+      "cpuMs": 1453.125,
+      "network": 3,
+      "sensors": 46,
+      "categories": [
+        "cache-info",
+        "cpu-clock",
+        "cpu-load",
+        "dimm-info",
+        "disk-busy-time",
+        "disk-error-entries",
+        "disk-media-errors",
+        "disk-power-cycles",
+        "disk-power-hours",
+        "disk-queue",
+        "disk-spare",
+        "disk-temp",
+        "disk-total-read",
+        "disk-total-written",
+        "disk-unsafe-shutdowns",
+        "disk-warning",
+        "disk-wear",
+        "display-info",
+        "gpu-clock",
+        "gpu-fan",
+        "gpu-load",
+        "gpu-power",
+        "gpu-temp",
+        "gpu-volt",
+        "gpu-vram",
+        "graphics-info"
+      ]
+    },
+    {
+      "mode": "logging",
+      "variant": "before",
+      "elapsedMs": 4367.954,
+      "cpuMs": 1531.25,
+      "completeCoreGaps": 0,
+      "intervalsMs": [
+        105.6121,
+        99.783,
+        99.6323,
+        100.3634,
+        100.1216,
+        99.5895,
+        100.7512,
+        99.4639,
+        100.1515,
+        100.4651,
+        99.8719,
+        99.7212,
+        100.167,
+        99.7972,
+        99.544,
+        100.4786,
+        99.7866,
+        99.9495,
+        99.9793,
+        100.3848,
+        100.3732,
+        99.7116,
+        99.5363,
+        100.1053,
+        99.9521,
+        99.9553,
+        99.8028,
+        100.6395,
+        99.744,
+        100.1966
+      ],
+      "sensorCounts": [
+        46,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64
+      ],
+      "categories": [
+        "cache-info",
+        "cpu-clock",
+        "cpu-core-load",
+        "cpu-load",
+        "dimm-info",
+        "disk-busy-time",
+        "disk-error-entries",
+        "disk-media-errors",
+        "disk-power-cycles",
+        "disk-power-hours",
+        "disk-queue",
+        "disk-read",
+        "disk-spare",
+        "disk-temp",
+        "disk-total-read",
+        "disk-total-written",
+        "disk-unsafe-shutdowns",
+        "disk-warning",
+        "disk-wear",
+        "disk-write",
+        "display-info",
+        "gpu-clock",
+        "gpu-fan",
+        "gpu-load",
+        "gpu-power",
+        "gpu-temp",
+        "gpu-volt",
+        "gpu-vram",
+        "graphics-info",
+        "net-rx",
+        "net-tx"
+      ]
+    },
+    {
+      "mode": "logging",
+      "variant": "after",
+      "elapsedMs": 4174.432,
+      "cpuMs": 1703.125,
+      "completeCoreGaps": 0,
+      "intervalsMs": [
+        104.8592,
+        99.8177,
+        100.3789,
+        99.6804,
+        100.1011,
+        99.5597,
+        100.0457,
+        100.5382,
+        99.449,
+        100.2387,
+        100.0032,
+        100.4929,
+        99.8071,
+        99.6374,
+        99.8659,
+        100.5614,
+        99.9489,
+        100.8089,
+        98.9811,
+        100.1747,
+        100.0169,
+        99.5813,
+        100.1093,
+        100.1832,
+        100.6489,
+        98.9293,
+        100.2986,
+        100.1744,
+        99.5935,
+        100.5842
+      ],
+      "sensorCounts": [
+        46,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64
+      ],
+      "categories": [
+        "cache-info",
+        "cpu-clock",
+        "cpu-core-load",
+        "cpu-load",
+        "dimm-info",
+        "disk-busy-time",
+        "disk-error-entries",
+        "disk-media-errors",
+        "disk-power-cycles",
+        "disk-power-hours",
+        "disk-queue",
+        "disk-read",
+        "disk-spare",
+        "disk-temp",
+        "disk-total-read",
+        "disk-total-written",
+        "disk-unsafe-shutdowns",
+        "disk-warning",
+        "disk-wear",
+        "disk-write",
+        "display-info",
+        "gpu-clock",
+        "gpu-fan",
+        "gpu-load",
+        "gpu-power",
+        "gpu-temp",
+        "gpu-volt",
+        "gpu-vram",
+        "graphics-info",
+        "net-rx",
+        "net-tx"
+      ]
+    },
+    {
+      "mode": "logging",
+      "variant": "after",
+      "elapsedMs": 4090.036,
+      "cpuMs": 1484.375,
+      "completeCoreGaps": 0,
+      "intervalsMs": [
+        104.3118,
+        100.5301,
+        99.8869,
+        100.1092,
+        99.8161,
+        100.4804,
+        99.334,
+        100.7622,
+        99.3224,
+        100.0832,
+        100.4147,
+        99.2964,
+        99.7758,
+        100.6851,
+        99.7898,
+        100.4198,
+        99.4707,
+        99.923,
+        100.0171,
+        100.2213,
+        100.3826,
+        99.5919,
+        99.6051,
+        100.6262,
+        99.8177,
+        100.199,
+        99.3271,
+        100.3724,
+        100.0727,
+        99.9346
+      ],
+      "sensorCounts": [
+        46,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64
+      ],
+      "categories": [
+        "cache-info",
+        "cpu-clock",
+        "cpu-core-load",
+        "cpu-load",
+        "dimm-info",
+        "disk-busy-time",
+        "disk-error-entries",
+        "disk-media-errors",
+        "disk-power-cycles",
+        "disk-power-hours",
+        "disk-queue",
+        "disk-read",
+        "disk-spare",
+        "disk-temp",
+        "disk-total-read",
+        "disk-total-written",
+        "disk-unsafe-shutdowns",
+        "disk-warning",
+        "disk-wear",
+        "disk-write",
+        "display-info",
+        "gpu-clock",
+        "gpu-fan",
+        "gpu-load",
+        "gpu-power",
+        "gpu-temp",
+        "gpu-volt",
+        "gpu-vram",
+        "graphics-info",
+        "net-rx",
+        "net-tx"
+      ]
+    },
+    {
+      "mode": "logging",
+      "variant": "before",
+      "elapsedMs": 4307.218,
+      "cpuMs": 1343.75,
+      "completeCoreGaps": 0,
+      "intervalsMs": [
+        105.6492,
+        99.5404,
+        99.7173,
+        100.0605,
+        100.1807,
+        100.3897,
+        99.5276,
+        100.4055,
+        99.9846,
+        100.4944,
+        99.3993,
+        99.6769,
+        100.4336,
+        99.8203,
+        99.9583,
+        100.8396,
+        99.0656,
+        99.9957,
+        100.2563,
+        100.1803,
+        99.7403,
+        100.3149,
+        99.5764,
+        100.2095,
+        100.2471,
+        99.6627,
+        100.6163,
+        99.3807,
+        100.0219,
+        100.1845
+      ],
+      "sensorCounts": [
+        46,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64,
+        64
+      ],
+      "categories": [
+        "cache-info",
+        "cpu-clock",
+        "cpu-core-load",
+        "cpu-load",
+        "dimm-info",
+        "disk-busy-time",
+        "disk-error-entries",
+        "disk-media-errors",
+        "disk-power-cycles",
+        "disk-power-hours",
+        "disk-queue",
+        "disk-read",
+        "disk-spare",
+        "disk-temp",
+        "disk-total-read",
+        "disk-total-written",
+        "disk-unsafe-shutdowns",
+        "disk-warning",
+        "disk-wear",
+        "disk-write",
+        "display-info",
+        "gpu-clock",
+        "gpu-fan",
+        "gpu-load",
+        "gpu-power",
+        "gpu-temp",
+        "gpu-volt",
+        "gpu-vram",
+        "graphics-info",
+        "net-rx",
+        "net-tx"
+      ]
+    }
+  ],
+  "linuxMounts": [
+    {
+      "devices": 16,
+      "mounts": 64,
+      "beforeMs": [
+        3.730417,
+        3.41265,
+        3.140267,
+        3.059503
+      ],
+      "afterMs": [
+        3.087795,
+        3.076651,
+        3.424141,
+        3.110436
+      ],
+      "speedup": 1.057223746581888
+    },
+    {
+      "devices": 256,
+      "mounts": 1024,
+      "beforeMs": [
+        13.473055,
+        12.710833,
+        13.199472,
+        12.422338
+      ],
+      "afterMs": [
+        10.157714,
+        10.2681,
+        10.733344,
+        9.937055
+      ],
+      "speedup": 1.2685078303366513
+    },
+    {
+      "devices": 1024,
+      "mounts": 4096,
+      "beforeMs": [
+        69.780696,
+        65.606928,
+        65.566949,
+        65.876999
+      ],
+      "afterMs": [
+        30.5177,
+        29.88185,
+        29.817849,
+        29.447718
+      ],
+      "speedup": 2.202421941859372
+    }
+  ]
+}

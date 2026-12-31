@@ -46,6 +46,8 @@ The screenshots and [Bloodshot film](docs/redline/README.md) use a simulated wor
 
 ## Windows performance
 
+See the [Blood performance measurements](docs/benchmarks/blood-fast-paths/README.md) for Windows panel redraws, CLI launch times, logging intervals and Linux disk scans.
+
 In a [Windows 11 comparison with HWiNFO64](docs/benchmarks/windows-2026-12-30/README.md), the development dashboard used **40.20 MiB** of resident memory, down from **91.88 MiB** in the previous build. The dashboard and optional sensor helper together used **74.51 MiB** in a separate trial. The report also covers startup, CLI, sensor completeness, compression and games. Sensor coverage and polling differed between applications.
 
 ## Windows x64
@@ -61,7 +63,7 @@ The portable `bwinfo.exe` launches the dashboard on Windows 10 or 11 x64. Run it
 .\bwinfo.exe --cli --json
 ```
 
-The panel supports pausing, changing intervals, rescanning, resetting statistics, copying readings and switching to inventory. Minimizing the panel sends it to the notification area. Click the pulse icon to restore the panel or right-click to quit. The tooltip shows the latest readings. A threshold crossing requests a Windows notification, subject to desktop settings.
+The panel supports pausing, changing intervals, rescanning, resetting statistics, copying readings and switching to inventory. Press **Ctrl+F** to match a sensor label, type or source and **Esc** to clear it. Filtering leaves monitoring and alerts active. Minimizing the panel sends it to the notification area. Click the pulse icon to restore the panel or right-click to quit. The tooltip shows the latest readings. A threshold crossing requests a Windows notification, subject to desktop settings.
 
 See [hardware coverage and testing](docs/coverage.md) for supported readings, feature gaps, the optional local API and Windows comparison tools. The Windows release job checks the CLI and opens and closes the native sensor panel on a GitHub-hosted Windows runner. Device-specific readings still need verification on physical hardware.
 
@@ -83,8 +85,9 @@ Run `bwinfo --ui` for the full dashboard or `bwinfo --overlay` for the compact C
 | PCI & USB | Inspect device IDs, vendors, slots, and drivers. |
 | System | Review CPU features, firmware, memory modules, graphics adapters, and displays. |
 | Alerts | Change temperature, CPU, and memory limits. Track current warnings, peak values, and threshold crossings. |
+| Power | View watts, average and peak draw, session kWh, cumulative kWh and the last 30 days monitored. |
 
-Press **1–6** to change views, **Space** to pause or resume, **I** to cycle between 0.5, 1, 1.5, 3, and 5 seconds, **R** to rescan hardware, and **T** to toggle the theme. Statistics and pins belong to the current session. Use **Reset** to start a fresh measurement window.
+Press **1–7** to change views, **Space** to pause or resume, **I** to cycle between 0.5, 1, 1.5, 3, and 5 seconds, **R** to rescan hardware, and **T** to toggle the theme. **Reset statistics** restarts session totals and preserves saved energy history.
 
 ```sh
 bwinfo --ui --light --tab 1
@@ -93,7 +96,30 @@ bwinfo --tab 5 --screenshot alerts.png
 bwinfo --overlay --screenshot monitor.png
 ```
 
-CLI tab numbers run from 0 to 5 in the order shown above. Screenshots use an offscreen surface. Linux screenshots of the overview, overlay, sensors, and alerts collect a short burst of samples for history and statistics.
+CLI tab numbers run from 0 to 6 in the order shown above. Screenshots use an offscreen surface. Linux screenshots of the overview, overlay, sensors, and alerts collect a short burst of samples for history and statistics.
+
+## Power and electricity use
+
+Open **Power** with **7** or run `bwinfo --ui --tab 6`. Leave the dashboard running or use `bwinfo.exe --tray` on Windows to track while the panel is hidden. **One electricity unit is 1 kWh**, equivalent to 1,000 W for one hour. The chart shows up to 60 consecutive samples. The average is time-weighted. For a terminal session use `bwinfo --energy --watch 1000`. The terminal shows its own session total and leaves saved history alone. The existing `--power` option still reports power supplies.
+
+The page keeps these totals separate.
+
+* **Wall input** comes from a dedicated AC meter or a matching PSU input reading. For an external plug or UPS that measures only this computer, set `BWINFO_WATTS_FILE` to a local file. Have the meter software replace the file every few seconds with a single number in watts, such as `127.4`. Accepted readings range from 0 to 20,000 W. A missing, invalid, future-dated or over-ten-second-old file suspends tracking. The file takes precedence over other sources. On Windows, BWinfo recognizes fresh HWiNFO power channels with the original name `PSU Input Power` or `AC Input Power` and unit `W` as `wall-power`. Check the channel mapping before relying on it.
+* **Battery discharge** uses reported battery draw when unplugged. This excludes charging and adapter losses.
+* **Estimated PC** adds one CPU package, one reading per identified discrete GPU and an allowance for other components, then divides by PSU efficiency. With only unidentified GPU channels the estimate uses one reading. When package power is unavailable, BWinfo interpolates between idle and full-load watts using CPU load. The defaults are generic. The result can differ substantially from a wall meter, especially on laptops, multi-socket systems and machines with overlapping or incomplete telemetry. No separate monitor or peripheral allowance is included. With no usable input the page shows unavailable.
+
+Set environment variables before opening BWinfo to calibrate the estimate.
+
+| Variable | Default | Accepted values |
+| --- | --- | --- |
+| `BWINFO_CPU_IDLE_W` | 12 W | 0 to the full-load setting |
+| `BWINFO_CPU_LOAD_W` | 85 W | 1 to 2,000 W |
+| `BWINFO_OTHER_W` | 35 W | 0 to 2,000 W |
+| `BWINFO_PSU_EFFICIENCY` | 0.85 | 0.1 to 1.0 |
+
+Energy accrues only while sampling. BWinfo integrates adjacent readings using elapsed time and skips pauses, gaps over three polling periods (minimum two seconds), missing samples and source changes. The local day of the later reading receives the interval. A recording replay uses its own timestamps and skips gaps over 15 seconds. Closing the app stops tracking.
+
+The first live window owns the history file. BWinfo saves aggregate totals and up to 30 tracked dates every 30 seconds and on normal exit. Windows uses `%LOCALAPPDATA%\BWinfo\energy.json`. Linux uses `$XDG_STATE_HOME/bwinfo/energy.json` or `~/.local/state/bwinfo/energy.json`. Set `BWINFO_ENERGY_DIR` to another directory or `off` to disable persistence. **History off** indicates a session-only view, including when another window owns the file or saved data is unreadable. Replay, offline roots and screenshots never write to this file.
 
 ## CLI
 
