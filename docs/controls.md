@@ -25,6 +25,7 @@ Use the sidebar or number keys. The command line uses zero-based tab numbers.
 - Click **+** beside a channel to pin it. Click **−** to unpin it. Pinned shows the saved selection for this session.
 - Click Current, Minimum, Peak or Average to sort high to low. Click the same heading again to reverse it. Click Sensor to restore discovery order. Values in different units are ordered by their displayed numbers.
 - On Windows, **Start advanced sensors** asks for administrator approval for the embedded helper. **Stop advanced sensors** ends the helper launched from that window. **Get PawnIO** opens driver setup information. Another publisher must be stopped from its original window. Basic monitoring works without elevation.
+- On **Power**, select **INR**, **EUR** or **USD** and choose **Set price per kWh**. Enter a flat rate, then **Apply**. Scroll down and choose **Show cost** to review the last 30 tracked days at that rate. **Show kWh** returns to energy units. BWinfo saves a separate price for each currency.
 - **Estimated PC** uses component readings and configurable assumptions. **Wall input** requires a compatible AC channel or external meter feed. **Battery discharge** is tracked separately. See [power settings](../README.md#power-and-electricity-use) for calibration and input requirements.
 - **History off** means session-only tracking. Only the first live instance saves history. **Save pending** means a write failed and BWinfo will retry. Keep BWinfo running to accumulate use. Pauses, missing data and long gaps are excluded.
 

@@ -199,6 +199,7 @@ priv fn draw_power_basis(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
 priv fn draw_power(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
     v.col("power", ui.Box { gap: 14.0 }) { mut v =>
         draw_power_now(s, mut v, p)
+        draw_cost(s, mut v, p)
         draw_power_totals(s, mut v, p)
         if s.provider_state != 0 && (s.energy.current.cpu_model || s.provider_state != 1 ||
             (s.energy.current.source == 0 && !s.energy.meter)) {

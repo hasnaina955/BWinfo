@@ -1,0 +1,151 @@
+namespace bwinfo
+
+priv fn extended_has(rows: Vec<SensorInfo>, name: str, kind: str, label: str, value: str) -> bool {
+    for row in rows {
+        if row.name == name && row.kind == kind && row.label == label && row.value == value {
+            return true
+        }
+    }
+    false
+}
+
+priv fn extended_absent(rows: Vec<SensorInfo>, name: str) -> bool {
+    for row in rows {
+        if row.name == name { return false }
+    }
+    true
+}
+
+test "Linux hwmon covers electrical rails, current and power limits, and controlled PWM" {
+    provide { std.sys.MemFs } {
+        let dir = "/vm/sys/class/hwmon/hwmon5"
+        write_mock("$dir/name", "nct6775")?
+        write_mock("$dir/in0_label", "Vcore")?
+        write_mock("$dir/in0_input", "1050")?
+        write_mock("$dir/in0_average", "1040")?
+        write_mock("$dir/in0_min", "900")?
+        write_mock("$dir/in0_max", "1200")?
+        write_mock("$dir/in0_lcrit", "800")?
+        write_mock("$dir/in0_crit", "1300")?
+        write_mock("$dir/in0_max_alarm", "0")?
+        write_mock("$dir/in1_input", "unavailable")?
+        write_mock("$dir/in1_max", "-1")?
+        write_mock("$dir/curr1_input", "2500")?
+        write_mock("$dir/curr1_average", "2400")?
+        write_mock("$dir/curr1_min", "100")?
+        write_mock("$dir/curr1_max", "3000")?
+        write_mock("$dir/curr1_crit", "3500")?
+        write_mock("$dir/curr2_max", "bad")?
+        write_mock("$dir/power1_average", "12500000")?
+        write_mock("$dir/power1_cap", "65000000")?
+        write_mock("$dir/power1_min", "1000000")?
+        write_mock("$dir/power1_max", "70000000")?
+        write_mock("$dir/power1_crit", "80000000")?
+        write_mock("$dir/power2_cap", "-5")?
+        write_mock("$dir/pwm1", "128")?
+        write_mock("$dir/pwm1_enable", "1")?
+        write_mock("$dir/pwm1_label", "CPU fan")?
+        write_mock("$dir/pwm2", "0")?
+        write_mock("$dir/pwm2_enable", "0")?
+        write_mock("$dir/pwm3", "300")?
+        write_mock("$dir/pwm3_enable", "2")?
+        write_mock("$dir/pwm4", "64")?
+        write_mock("$dir/temp1_label", "CPU")?
+        write_mock("$dir/temp1_fault", "1")?
+        write_mock("$dir/temp1_input", "60000")?
+        let rows = probe_sensors("/vm")
+        assert rows.len() == 19
+        assert extended_has(rows, "hwmon5/in0", "hwmon-volt", "nct6775 Vcore", "1.050 V")
+        assert extended_has(rows, "hwmon5/in0_average", "hwmon-volt", "nct6775 Vcore average", "1.040 V")
+        assert extended_has(rows, "hwmon5/in0_min", "volt-limit", "nct6775 Vcore minimum", "0.900 V")
+        assert extended_has(rows, "hwmon5/in0_max", "volt-limit", "nct6775 Vcore maximum", "1.200 V")
+        assert extended_has(rows, "hwmon5/in0_lcrit", "volt-limit", "nct6775 Vcore low critical", "0.800 V")
+        assert extended_has(rows, "hwmon5/in0_crit", "volt-limit", "nct6775 Vcore critical", "1.300 V")
+        assert extended_has(rows, "hwmon5/in0_max_alarm", "hwmon-alarm", "nct6775 Vcore max alarm", "0")
+        assert extended_has(rows, "hwmon5/curr1", "hwmon-current", "nct6775 curr1", "2.500 A")
+        assert extended_has(rows, "hwmon5/curr1_average", "hwmon-current", "nct6775 curr1 average", "2.400 A")
+        assert extended_has(rows, "hwmon5/curr1_min", "current-limit", "nct6775 curr1 minimum", "0.100 A")
+        assert extended_has(rows, "hwmon5/curr1_max", "current-limit", "nct6775 curr1 maximum", "3.000 A")
+        assert extended_has(rows, "hwmon5/curr1_crit", "current-limit", "nct6775 curr1 critical", "3.500 A")
+        assert extended_has(rows, "hwmon5/power1_average", "hwmon-power", "nct6775 power1 average", "12.5 W")
+        assert extended_has(rows, "hwmon5/power1_cap", "watt-limit", "nct6775 power1 limit", "65.0 W")
+        assert extended_has(rows, "hwmon5/power1_min", "power-limit", "nct6775 power1 minimum", "1.0 W")
+        assert extended_has(rows, "hwmon5/power1_max", "power-limit", "nct6775 power1 maximum", "70.0 W")
+        assert extended_has(rows, "hwmon5/power1_crit", "power-limit", "nct6775 power1 critical", "80.0 W")
+        assert extended_has(rows, "hwmon5/pwm1", "fan-pwm", "nct6775 CPU fan PWM", "50.2%")
+        assert extended_has(rows, "hwmon5/temp1_fault", "hwmon-fault", "nct6775 CPU fault", "1")
+        assert extended_absent(rows, "hwmon5/in1")
+        assert extended_absent(rows, "hwmon5/in1_max")
+        assert extended_absent(rows, "hwmon5/curr2_max")
+        assert extended_absent(rows, "hwmon5/power2_cap")
+        assert extended_absent(rows, "hwmon5/pwm2")
+        assert extended_absent(rows, "hwmon5/pwm3")
+        assert extended_absent(rows, "hwmon5/pwm4")
+        assert extended_absent(rows, "hwmon5/temp1")
+    }
+}
+
+test "Linux thermal trips, cooling states and powercap limits stay valid and deduplicated" {
+    provide { std.sys.MemFs } {
+        let tbase = "/vm/sys/class/thermal"
+        write_mock("$tbase/thermal_zone0/type", "x86_pkg_temp")?
+        write_mock("$tbase/thermal_zone0/temp", "55000")?
+        write_mock("$tbase/thermal_zone0/trip_point_0_type", "passive")?
+        write_mock("$tbase/thermal_zone0/trip_point_0_temp", "80000")?
+        write_mock("$tbase/thermal_zone0/trip_point_1_type", "critical")?
+        write_mock("$tbase/thermal_zone0/trip_point_1_temp", "100000")?
+        write_mock("$tbase/thermal_zone0/trip_point_2_temp", "bad")?
+        write_mock("$tbase/thermal_zone0/trip_point_3_temp", "90000")?
+        write_mock("$tbase/thermal_zoneX/type", "Bad")?
+        write_mock("$tbase/thermal_zoneX/temp", "30000")?
+        write_mock("$tbase/thermal_zoneX/trip_point_0_temp", "90000")?
+        write_mock("$tbase/cooling_device0/type", "Processor")?
+        write_mock("$tbase/cooling_device0/cur_state", "3")?
+        write_mock("$tbase/cooling_device0/max_state", "10")?
+        write_mock("$tbase/cooling_device1/type", "Fan")?
+        write_mock("$tbase/cooling_device1/cur_state", "5")?
+        write_mock("$tbase/cooling_device1/max_state", "3")?
+        write_mock("$tbase/cooling_device2/type", "Fan")?
+        write_mock("$tbase/cooling_device2/cur_state", "x")?
+        write_mock("$tbase/cooling_device2/max_state", "3")?
+        write_mock("$tbase/cooling_deviceX/type", "Bad")?
+        write_mock("$tbase/cooling_deviceX/cur_state", "1")?
+        write_mock("$tbase/cooling_deviceX/max_state", "2")?
+        let p = "/vm/sys/class/powercap"
+        write_mock("$p/intel-rapl:0/name", "package-0")?
+        write_mock("$p/intel-rapl:0/energy_uj", "123456789")?
+        write_mock("$p/intel-rapl:0/constraint_0_name", "long_term")?
+        write_mock("$p/intel-rapl:0/constraint_0_power_limit_uw", "15000000")?
+        write_mock("$p/intel-rapl:0/constraint_0_max_power_uw", "25000000")?
+        write_mock("$p/intel-rapl:0/constraint_1_name", "short_term")?
+        write_mock("$p/intel-rapl:0/constraint_1_power_limit_uw", "25000000")?
+        write_mock("$p/intel-rapl:0/constraint_2_name", "disabled")?
+        write_mock("$p/intel-rapl:0/constraint_2_power_limit_uw", "0")?
+        write_mock("$p/intel-rapl:0/constraint_3_name", "bogus")?
+        write_mock("$p/intel-rapl:0/constraint_3_power_limit_uw", "999999999")?
+        write_mock("$p/intel-rapl:0/constraint_3_max_power_uw", "25000000")?
+        write_mock("$p/intel-rapl/intel-rapl:0/name", "duplicate")?
+        write_mock("$p/intel-rapl/intel-rapl:0/energy_uj", "999999999")?
+        write_mock("$p/intel-rapl/intel-rapl:0:0/name", "core")?
+        write_mock("$p/intel-rapl/intel-rapl:0:0/energy_uj", "1000000")?
+        let rows = probe_sensors("/vm")
+        assert rows.len() == 8
+        assert extended_has(rows, "thermal_zone0", "thermal", "x86_pkg_temp", "55.0 °C")
+        assert extended_has(rows, "thermal_zone0/trip_point_0", "thermal-limit", "x86_pkg_temp passive", "80.0 °C")
+        assert extended_has(rows, "thermal_zone0/trip_point_1", "thermal-limit", "x86_pkg_temp critical", "100.0 °C")
+        assert extended_has(rows, "cooling_device0", "cooling", "Processor", "3/10")
+        assert extended_has(rows, "powercap/intel-rapl:0/energy", "energy", "package-0 energy", "123.5 J")
+        assert extended_has(rows, "powercap/intel-rapl:0/constraint_0", "watt-limit", "package-0 long_term limit", "15.0 W")
+        assert extended_has(rows, "powercap/intel-rapl:0/constraint_1", "watt-limit", "package-0 short_term limit", "25.0 W")
+        assert extended_has(rows, "powercap/intel-rapl:0:0/energy", "energy", "core energy", "1.0 J")
+        assert extended_absent(rows, "thermal_zone0/trip_point_2")
+        assert extended_absent(rows, "thermal_zone0/trip_point_3")
+        assert extended_absent(rows, "thermal_zoneX")
+        assert extended_absent(rows, "thermal_zoneX/trip_point_0")
+        assert extended_absent(rows, "cooling_device1")
+        assert extended_absent(rows, "cooling_device2")
+        assert extended_absent(rows, "cooling_deviceX")
+        assert extended_absent(rows, "powercap/intel-rapl:0/constraint_2")
+        assert extended_absent(rows, "powercap/intel-rapl:0/constraint_3")
+    }
+}

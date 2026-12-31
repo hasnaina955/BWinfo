@@ -75,6 +75,7 @@ jobs:
         working-directory: ${{ runner.temp }}/ws
         run: |
           set -euo pipefail
+          python3 bwinfo/tools/test-compare-coverage.py
           blood check bwinfo
           blood test bwinfo
           blood lint bwinfo

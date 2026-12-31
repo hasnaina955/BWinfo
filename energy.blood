@@ -41,6 +41,10 @@ priv struct EnergyTracker {
     path: str = "",
     meter: bool = false,
     meter_path: str = "",
+    tariffs: Tariffs = Tariffs {},
+    tariff_path: str = "",
+    tariff_dirty: bool = false,
+    tariff_error: bool = false,
 }
 
 priv fn power_source(source: u64) -> str {

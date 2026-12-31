@@ -1,0 +1,88 @@
+namespace bwinfo
+
+priv fn draw_cost(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
+    let t = s.energy.tariffs
+    let code = currency(t.selected)
+    let rate = price(t)
+    let card = panel_style(mut v, p, true, 16.0)
+    let title = label_style(mut v, 15.0, ui.FACE_SEMIBOLD, p.text)
+    let caption = label_style(mut v, 12.0, ui.FACE_MEDIUM, p.muted)
+    let error = label_style(mut v, 12.0, ui.FACE_MEDIUM, p.warn)
+    let secondary = action_style(mut v, p, false)
+    let action = action_style(mut v, p, true)
+    let theme = active_theme(s.light)
+    v.col("cost", ui.Box { style: card, gap: 11.0 }) { mut v =>
+        v.row("tools", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            v.text("title", "Estimated cost", title)
+            v.spacer("space", .Fill, .Hug)
+            for i in 0u64..3u64 {
+                let style = filter_style(mut v, t.selected == i, p)
+                v.button_box("currency$i", currency(i), .Fixed(58.0), .Fixed(30.0), style, UiMsg.Currency { index: i })
+            }
+            if !s.editing_price {
+                let edit = if rate < 0.0 { "Set price per kWh" } else { "${decimal_price(rate)} / kWh  ·  Edit" }
+                v.button_box("edit", edit, .Fixed(176.0), .Fixed(30.0), if rate < 0.0 { action } else { secondary }, UiMsg.EditPrice)
+            }
+        }
+        if s.editing_price {
+            v.row("entry", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                v.text("unit", "$code per kWh", title)
+                v.col("input", ui.Box { w: .Fixed(154.0) }) { mut v =>
+                    ui.kit.field(mut v, "price", "Price per kWh", s.price_field, theme, |move edit| UiMsg.PriceInput { edit: move edit })
+                }
+                v.button_box("apply", "Apply", .Fixed(86.0), .Fixed(32.0), action, UiMsg.ApplyPrice)
+                v.button_box("cancel", "Cancel", .Fixed(86.0), .Fixed(32.0), secondary, UiMsg.CancelPrice)
+            }
+            if s.price_invalid {
+                v.text("invalid", "Enter 0 to 10000 with up to four decimal places.", error)
+            } else {
+                v.text("hint", "Use the price for one unit on your electricity bill. Exclude fixed charges.", caption)
+            }
+        } else if rate < 0.0 {
+            v.text("hint", "Enter your price for 1 kWh in $code. Set each currency separately.", caption)
+        } else {
+            let src = s.energy.current.source
+            let per_hour = if src > 0 { cost_amount(s.energy.current.watts, rate) } else { "—" }
+            let session = tracked_cost(s.energy.session[src], rate)
+            let lifetime = if s.energy.saving { tracked_cost(s.energy.lifetime[src], rate) } else { "—" }
+            v.row("amounts", ui.Box { align: .Center, gap: 16.0 }) { mut v =>
+                power_metric(mut v, "hour", "$code per hour", per_hour, power_ink(src, p), p)
+                hairline_v(mut v, "a", p, 39.0)
+                power_metric(mut v, "session", "Session · $code", session, p.text, p)
+                hairline_v(mut v, "b", p, 39.0)
+                power_metric(mut v, "total", "Cumulative · $code", lifetime, p.text, p)
+            }
+            v.text("basis", "${power_source(src)}  ·  Current price applied to tracked energy. Set each currency separately.", caption)
+        }
+        if s.energy.tariff_error { v.text("failed", "Could not save the price. Apply again to retry.", error) }
+        else if s.energy.tariff_path.is_empty() && (s.editing_price || rate >= 0.0) {
+            v.text("temporary", "Price settings apply to this session only.", caption)
+        }
+    }
+}
+
+test "currency switch preserves independent tariffs and does not reset energy" {
+    let s = dashboard_state(empty_hw_report(), 6, false)
+    s.energy.current = PowerReading { source: 3, watts: 100.0 }
+    s.energy.session[3] = EnergyTotal { seconds: 3600.0, wh: 100.0 }
+    let view = ui.Scene.new<UiMsg>(960.0, 620.0)
+    let shell = ui.FakeShell {}
+    for i in 0u64..3u64 {
+        handle_ui(mut s, .Currency { index: i })
+        handle_ui(mut s, .EditPrice)
+        s.price_field.set("not a price")
+        handle_ui(mut s, .ApplyPrice)
+        assert s.editing_price && s.price_invalid
+        view.invalidate()
+        let _ = view.step_with(s, mut shell, ui.OutlineText {}, draw_ui)
+        s.price_field.set(if i == 0 { "8.50" } else if i == 1 { "0.3" } else { "0.1" })
+        handle_ui(mut s, .ApplyPrice)
+        assert !s.editing_price && s.energy.tariff_dirty
+    }
+    assert energy_cost_line(s.energy).contains("USD/h 0.01")
+    handle_ui(mut s, .Currency { index: 0 })
+    assert energy_cost_line(s.energy).contains("Session cost INR 0.85")
+    handle_ui(mut s, .Currency { index: 1 })
+    assert energy_cost_line(s.energy).contains("EUR/h 0.03")
+    assert s.energy.session[3].wh == 100.0
+}

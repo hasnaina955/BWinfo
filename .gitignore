@@ -8,3 +8,4 @@
 *.obj
 /bwinfo
 /bhwinfo
+__pycache__/

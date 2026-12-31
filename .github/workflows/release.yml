@@ -111,6 +111,7 @@ jobs:
         working-directory: ${{ runner.temp }}/ws
         run: |
           set -euo pipefail
+          python3 bwinfo/tools/test-compare-coverage.py
           blood check bwinfo
           blood test bwinfo
           blood lint bwinfo
@@ -145,14 +146,16 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get install -y -qq clang-20 lld-20 libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev \
-            libharfbuzz-dev libfreetype-dev libfontconfig-dev libdbus-1-dev mesa-vulkan-drivers fonts-dejavu-core unzip
+            libharfbuzz-dev libfreetype-dev libfontconfig-dev libdbus-1-dev dpkg-dev mesa-vulkan-drivers fonts-dejavu-core unzip
           bash bwinfo/tools/package-linux-desktop.sh "$VER" "${RUNNER_TEMP}/linux-dist"
 
-      - name: Upload Linux release tarballs
+          bash bwinfo/tools/package-linux-deb.sh "$VER" "${{ runner.temp }}/linux-dist"
+
+      - name: Upload Linux release packages
         uses: actions/upload-artifact@v4
         with:
           name: bwinfo-linux-dist
-          path: ${{ runner.temp }}/linux-dist/*.tar.gz
+          path: ${{ runner.temp }}/linux-dist/
           if-no-files-found: error
           retention-days: 1
 
@@ -418,16 +421,20 @@ jobs:
           Copy-Item "src\LICENSE" $zipStage
           Copy-Item "src\docs\redline\example.ndjson" $zipStage
           $toolsDir = New-Item -ItemType Directory -Path (Join-Path $zipStage "tools")
-          Copy-Item "src\tools\*.ps1","src\tools\compare.html","src\tools\BWinfoSensors.cs" $toolsDir.FullName
+          Get-ChildItem "src\tools\*.ps1" -Exclude "*-installer.ps1" | Copy-Item -Destination $toolsDir.FullName
+          Copy-Item "src\tools\compare.html","src\tools\compare-coverage.py","src\tools\BWinfoSensors.cs" $toolsDir.FullName
           Copy-Item "src\tools\sensor-files.inc" $toolsDir.FullName
           $docsDir = New-Item -ItemType Directory -Path (Join-Path $zipStage "docs")
           Copy-Item "src\docs\*.md","src\docs\dashboard.png","src\docs\sensor-notices.txt" $docsDir.FullName
           Copy-Item (Join-Path $zipStage "bwinfo.exe") $distDir
+          $portable = Join-Path $distDir 'bwinfo.exe'
+          & .\src\tools\build-installer.ps1 -Exe $portable -Version $env:VER -Destination $distDir
+          & .\src\tools\test-installer.ps1 -Exe $portable -Setup (Join-Path $distDir 'BWinfo-Setup.exe')
           $zipPath = Join-Path $distDir "$pkgName.zip"
           Compress-Archive -Path $zipStage -DestinationPath $zipPath -Force
           Get-Item $zipPath | Select-Object Name, Length
 
-      - name: Upload Windows ZIP and standalone EXE
+      - name: Upload Windows installer, ZIP and standalone EXE
         uses: actions/upload-artifact@v4
         with:
           name: bwinfo-windows-dist
@@ -459,7 +466,7 @@ jobs:
         run: |
           set -euo pipefail
           ls -lh
-          sha256sum *.tar.gz *.zip bwinfo.exe > SHA256SUMS.txt
+          sha256sum *.tar.gz *.deb *.zip bwinfo.exe BWinfo-Setup.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Upload assets to GitHub Release ${{ env.TAG }}
@@ -467,8 +474,8 @@ jobs:
         run: |
           set -euo pipefail
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" *.tar.gz *.zip bwinfo.exe SHA256SUMS.txt --repo "${GITHUB_REPOSITORY}" --clobber
+            gh release upload "${TAG}" *.tar.gz *.deb *.zip bwinfo.exe BWinfo-Setup.exe SHA256SUMS.txt --repo "${GITHUB_REPOSITORY}" --clobber
           else
-            gh release create "${TAG}" --verify-tag *.tar.gz *.zip bwinfo.exe SHA256SUMS.txt --repo "${GITHUB_REPOSITORY}" \
+            gh release create "${TAG}" --verify-tag *.tar.gz *.deb *.zip bwinfo.exe BWinfo-Setup.exe SHA256SUMS.txt --repo "${GITHUB_REPOSITORY}" \
               --title "BWinfo ${TAG}" --generate-notes
           fi

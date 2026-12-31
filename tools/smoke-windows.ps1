@@ -15,10 +15,12 @@ $Exe = (Resolve-Path -LiteralPath $Exe).ProviderPath
 $dir = Join-Path ([IO.Path]::GetTempPath()) ('bwinfo-test-' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($dir)
 
-function Invoke-BWinfoCheck([string[]] $Options, [int] $Expected = 0) {
+function Invoke-BWinfoCheck([string[]] $Options, [int] $Expected = 0, [hashtable] $Overrides = @{}) {
     $run = [Diagnostics.Process]::new()
     $run.StartInfo.FileName = $Exe
     $run.StartInfo.UseShellExecute = $false
+    $run.StartInfo.Environment['BWINFO_ENERGY_DIR'] = 'off'
+    foreach ($key in $Overrides.Keys) { $run.StartInfo.Environment[$key] = $Overrides[$key] }
     $run.StartInfo.RedirectStandardOutput = $true
     $run.StartInfo.RedirectStandardError = $true
     $run.StartInfo.StandardOutputEncoding = [Text.Encoding]::UTF8
@@ -66,6 +68,19 @@ try {
     }
     $csv = @(Invoke-BWinfoCheck @('--csv','--mem') | ConvertFrom-Csv)
     if ($csv.Count -lt 1) { throw 'No memory CSV rows.' }
+    $meter = Join-Path $dir 'watts.txt'
+    foreach ($case in @('INR 8.50 1.70', 'EUR 0.30 0.06', 'USD 0.15 0.03', 'USD 0 0.00')) {
+        $code, $rate, $hourly = $case.Split(' ')
+        [IO.File]::WriteAllText($meter, '200')
+        $prices = Invoke-BWinfoCheck @('--energy','--watch','250','--count','2') 0 @{
+            BWINFO_WATTS_FILE = $meter
+            BWINFO_CURRENCY = $code
+            BWINFO_PRICE_PER_KWH = $rate
+        }
+        if (!$prices.Contains("$code/h $hourly ") -or !$prices.Contains("Session cost $code ")) {
+            throw "Incorrect cost for $case at 200 W ($prices)"
+        }
+    }
     if ($CadenceSamples) {
         $count = $CadenceSamples + 1
         $stream = Invoke-BWinfoCheck @('--ndjson','--watch','100','--count',"$count")
@@ -102,7 +117,12 @@ try {
     if ($alerts.Count -ne 2 -or !(($alerts[0] | ConvertFrom-Json).alerts.Count)) { throw 'Missing memory alert.' }
     if ($Panel) {
         if (!$IsWindows) { throw 'The sensor panel requires Windows.' }
-        $window = Start-Process -FilePath $Exe -ArgumentList '--panel' -PassThru
+        $window = [Diagnostics.Process]::new()
+        $window.StartInfo.FileName = $Exe
+        $window.StartInfo.UseShellExecute = $false
+        $window.StartInfo.ArgumentList.Add('--panel')
+        $window.StartInfo.Environment['BWINFO_ENERGY_DIR'] = 'off'
+        [void]$window.Start()
         try {
             $timer = [Diagnostics.Stopwatch]::StartNew()
             do {

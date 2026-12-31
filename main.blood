@@ -188,7 +188,7 @@ priv fn parse_args(args: Vec<str>) -> CliConfig {
 }
 
 priv fn help_text() -> str {
-    r#"bwinfo 0.3.0 - Hardware information utility written in Blood
+    r#"bwinfo 0.4.0 - Hardware information utility written in Blood
 
 USAGE:
   bwinfo [OPTIONS]
@@ -212,7 +212,7 @@ OUTPUT:
       --tab N            Start at 0 Overview, 1 Sensors, 2 Storage & Net,
                          3 PCI & USB, 4 System, 5 Alerts, 6 Power or 7 Diagnostics
       --diagnose         Findings, evidence and coverage (text, JSON, NDJSON, HTML)
-      --energy           Live watts and session kWh by source (use with --watch)
+      --energy           Watts, session kWh and configured costs (use with --watch)
       --screenshot PATH  Render one frame offscreen to PNG and exit
       --no-color         Disable ANSI color output
       --color            Force ANSI color output (overrides NO_COLOR)
@@ -307,7 +307,7 @@ priv fn cli_probe_plan(cfg: CliConfig) -> ProbePlan {
 priv fn run_cli_native(move cfg: CliConfig, windows: bool) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinProbe } {
     if !cfg.error.is_empty() { return write_cli_error(cfg.error) }
     if cfg.help { return write_stdout_status(help_text()) }
-    if cfg.version { return write_stdout_status("bwinfo 0.3.0\n") }
+    if cfg.version { return write_stdout_status("bwinfo 0.4.0\n") }
     if !cfg.color_explicit {
         let use_color = (std.sys.Env.var("NO_COLOR") ?? "").is_empty()
         cfg.opts.color = use_color && (!windows || WinProbe.enable_vt() != 0)

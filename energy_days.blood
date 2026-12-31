@@ -6,9 +6,16 @@ priv fn draw_power_days(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
     let title = label_style(mut v, 15.0, ui.FACE_SEMIBOLD, p.text)
     let caption = label_style(mut v, 12.0, ui.FACE_MEDIUM, p.muted)
     let value = label_style(mut v, 12.0, ui.FACE_MONO, p.text)
+    let rate = price(s.energy.tariffs)
+    let priced = s.cost_days && rate >= 0.0
+    let toggle = action_style(mut v, p, false)
     v.col("days", ui.Box { gap: 10.0, style: card }) { mut v =>
         v.row("heading", ui.Box { align: .Center }) { mut v =>
-            v.text("title", "Daily consumption", title)
+            v.text("title", if priced { "Daily cost · ${currency(s.energy.tariffs.selected)}" } else { "Daily consumption" }, title)
+            if rate >= 0.0 {
+                v.spacer("gap", .Fixed(12.0), .Hug)
+                v.button_box("mode", if priced { "Show kWh" } else { "Show cost" }, .Fixed(98.0), .Fixed(28.0), toggle, UiMsg.ToggleCostDays)
+            }
             v.spacer("space", .Fill, .Hug)
             v.text("note", "Last 30 tracked days", caption)
         }
@@ -29,7 +36,7 @@ priv fn draw_power_days(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
                         } else {
                             let day = s.energy.days[n - i]
                             let wh = if j == 1 { day.wall } else if j == 2 { day.battery } else { day.estimate }
-                            v.text("total", power_units(wh), value)
+                            v.text("total", if priced { cost_amount(wh, rate) } else { power_units(wh) }, value)
                         }
                     }
                 }

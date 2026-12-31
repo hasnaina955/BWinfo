@@ -69,6 +69,17 @@ static int monitor_path(const char *id, const char *segment, unsigned *index) {
     return end && !*end;
 }
 
+// LibreHardwareMonitor SuperIOHardware uses /lpc/<chip>/<instance>/control/<channel>.
+static int monitor_fan_control(const char *id) {
+    if (strncmp(id, "/lpc/", 5)) return 0;
+    const char *chip = id + 5;
+    const char *end = chip + strspn(chip, "abcdefghijklmnopqrstuvwxyz0123456789_");
+    if (end == chip || *end != '/') return 0;
+    unsigned index;
+    const char *path = monitor_index(end + 1, &index);
+    return path && !strncmp(path, "/control/", 9) && monitor_path(path, "/control/", &index);
+}
+
 // Only nullable helper readings can distinguish a real zero from missing WMI data.
 static void emit_monitor_sample(StrBuf *sb, int *first, const MonitorSource *source,
                                 const char *id, const char *type, const char *channel, double reading,
@@ -95,6 +106,15 @@ static void emit_monitor_sample(StrBuf *sb, int *first, const MonitorSource *sou
             reading <= 125 && (ata || reading > 0)) {
             kind = ata ? "disk-temp" : "memory-temp";
             format = "%.1f °C";
+        } else if (dimm && !strcmp(type, "Timing") && !strncmp(path, "/timing/", 8) &&
+                   monitor_path(path, "/timing/", &index) && (index == 20 || (index >= 22 && index <= 26)) &&
+                   reading > 0 && reading <= 100) {
+            kind = "memory-spd-timing";
+            format = "%.3f ns";
+        } else if (ata && !strcmp(path, "/hours/0") && !strcmp(type, "PowerOnHours") &&
+                   reading > 0 && reading == (unsigned)reading) {
+            kind = "disk-power-hours";
+            format = "%.0f h";
         } else if (ata && !strcmp(path, "/life/0") && !strcmp(type, "Life") &&
                    reading <= 100 && reading == (unsigned)reading) {
             kind = "disk-life";
@@ -114,6 +134,13 @@ static void emit_monitor_sample(StrBuf *sb, int *first, const MonitorSource *sou
                (!local || monitor_path(id, "/fan/", &index))) {
         kind = "board-fan";
         format = "%.0f RPM";
+    } else if (local && board && !strcmp(type, "Control") && reading <= 100 && monitor_fan_control(id)) {
+        kind = "board-fan-control";
+        format = "%.1f %%";
+    } else if (local && cpu && !strcmp(type, "Load") && reading <= 100 &&
+               monitor_path(id, "/load/", &index) && index == 1) {
+        kind = "cpu-max-load";
+        format = "%.1f %%";
     } else if (!strcmp(type, "Voltage") && reading > 0 && reading <= 60 &&
                (!local || monitor_path(id, "/voltage/", &index))) {
         kind = cpu ? "cpu-volt" : "board-volt";

@@ -124,7 +124,7 @@ priv fn monitor_output(report: HwReport, cfg: CliConfig, sample: u64, timestamp:
 
 priv fn run_monitor(cfg: CliConfig, move report: HwReport, windows: bool, plan: ProbePlan) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinProbe } {
     let energy = EnergyTracker {}
-    if cfg.mode == .Energy && cfg.root.is_empty() { configure_energy(mut energy) }
+    if cfg.mode == .Energy && cfg.root.is_empty() { configure_energy(mut energy); configure_tariffs(mut energy, true) }
     // Rate-based estimates need two OS counter readings, even in one-shot mode.
     if cfg.mode == .Energy && cfg.root.is_empty() && !energy.meter && choose_power(report, energy.settings).source == 0 {
         if windows {
@@ -162,7 +162,7 @@ priv fn run_monitor(cfg: CliConfig, move report: HwReport, windows: bool, plan: 
             live_energy(mut energy, report, cfg.interval_ms, !cfg.root.is_empty())
             let reading = energy.current
             let total = energy.session[reading.source]
-            "[$timestamp] ${power_source(reading.source)}   ${power_watts(reading.watts)}   Session ${tracked_energy(total)}\n"
+            "[$timestamp] ${power_source(reading.source)}   ${power_watts(reading.watts)}   Session ${tracked_energy(total)}${energy_cost_line(energy)}\n"
         } else if cfg.mode == .Diff {
             let .Some(raw) = (try std.sys.Fs.read_text(cfg.baseline_path)).ok() else {
                 return write_cli_error("unable to read ${cfg.baseline_path}")

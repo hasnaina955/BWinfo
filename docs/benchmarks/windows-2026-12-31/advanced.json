@@ -1,0 +1,129 @@
+{
+  "frames": 15,
+  "helperChannels": [
+    {
+      "kind": "board-fan",
+      "minimum": 8.0,
+      "maximum": 8.0
+    },
+    {
+      "kind": "board-fan-control",
+      "minimum": 8.0,
+      "maximum": 8.0
+    },
+    {
+      "kind": "board-temp",
+      "minimum": 6.0,
+      "maximum": 6.0
+    },
+    {
+      "kind": "board-volt",
+      "minimum": 13.0,
+      "maximum": 13.0
+    },
+    {
+      "kind": "cpu-clock",
+      "minimum": 15.0,
+      "maximum": 15.0
+    },
+    {
+      "kind": "cpu-max-load",
+      "minimum": 1.0,
+      "maximum": 1.0
+    },
+    {
+      "kind": "cpu-multiplier",
+      "minimum": 6.0,
+      "maximum": 6.0
+    },
+    {
+      "kind": "cpu-power",
+      "minimum": 7.0,
+      "maximum": 7.0
+    },
+    {
+      "kind": "cpu-temp",
+      "minimum": 1.0,
+      "maximum": 1.0
+    },
+    {
+      "kind": "cpu-volt",
+      "minimum": 8.0,
+      "maximum": 8.0
+    },
+    {
+      "kind": "disk-power-hours",
+      "minimum": 1.0,
+      "maximum": 1.0
+    },
+    {
+      "kind": "disk-smart",
+      "minimum": 11.0,
+      "maximum": 11.0
+    },
+    {
+      "kind": "disk-temp",
+      "minimum": 1.0,
+      "maximum": 1.0
+    },
+    {
+      "kind": "memory-spd-timing",
+      "minimum": 12.0,
+      "maximum": 12.0
+    }
+  ],
+  "separateDiagnosticSample": [
+    {
+      "label": "CPU temperature",
+      "count": 1
+    },
+    {
+      "label": "GPU temperature",
+      "count": 1
+    },
+    {
+      "label": "Board and hwmon",
+      "count": 6
+    },
+    {
+      "label": "Fan speed",
+      "count": 9
+    },
+    {
+      "label": "Drive health",
+      "count": 12
+    },
+    {
+      "label": "Component power",
+      "count": 8
+    },
+    {
+      "label": "Wall input",
+      "count": 0
+    },
+    {
+      "label": "Event counters",
+      "count": 4
+    },
+    {
+      "label": "CPU frequency",
+      "count": 33
+    },
+    {
+      "label": "GPU memory",
+      "count": 1
+    },
+    {
+      "label": "Storage activity",
+      "count": 8
+    },
+    {
+      "label": "Network integrity",
+      "count": 4
+    },
+    {
+      "label": "Memory commitment",
+      "count": 1
+    }
+  ]
+}

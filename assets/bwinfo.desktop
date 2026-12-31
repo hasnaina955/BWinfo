@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=BWinfo
+Comment=View hardware information and monitor sensors
+Exec=/usr/bin/bwinfo --ui
+TryExec=/usr/bin/bwinfo
+Icon=bwinfo
+Terminal=false
+Categories=System;Monitor;

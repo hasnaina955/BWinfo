@@ -86,7 +86,69 @@ priv fn append_pressure(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs 
     }
 }
 
+// Trip points are kernel thermal limits, separate from hwmon critical points.
+// A zone's trip indices are contiguous, so stop at the first missing reading.
+priv fn append_thermal_trips(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
+    let base = join_root(root, "/sys/class/thermal")
+    for name in list_sorted_names(base) {
+        if !name.starts_with("thermal_zone") || !is_all_digits(name, 12) { continue }
+        let dir = "$base/$name"
+        let zone = read_trimmed("$dir/type")
+        let zone_label = if zone.is_empty() { name.clone() } else { zone }
+        for trip in 0u64..32u64 {
+            let temp = measured_value(read_trimmed("$dir/trip_point_${trip}_temp"), 1000, "°C")
+            if temp.is_empty() { break }
+            let trip_kind = read_trimmed("$dir/trip_point_${trip}_type")
+            let label = if trip_kind.is_empty() { "$zone_label trip $trip" } else { "$zone_label $trip_kind" }
+            out.push(SensorInfo { name: "$name/trip_point_${trip}", kind: "thermal-limit", label, value: temp })
+        }
+    }
+}
+
+// powercap RAPL exports cumulative microjoule counters and microwatt limits.
+// Kernels expose domains either directly or under an intel-rapl container.
+priv fn append_powercap_domain(mut out: Vec<SensorInfo>, dir: str, key: str, mut seen: Map<str, bool>) needs { std.sys.Fs } {
+    if seen.contains(key) { return }
+    seen.insert(key.clone(), true)
+    let domain = read_trimmed("$dir/name")
+    let label = if domain.is_empty() { key.clone() } else { domain }
+    let energy_raw = read_trimmed("$dir/energy_uj")
+    if (try std.num.parse_u64(energy_raw)).ok() is .Some(_) {
+        sensor_reading(mut out, SensorInfo { name: "powercap/$key/energy", kind: "energy",
+            label: "$label energy", value: measured_value(energy_raw, 1000000, "J") })
+    }
+    for c in 0u64..4u64 {
+        let raw = read_trimmed("$dir/constraint_${c}_power_limit_uw")
+        let .Some(limit) = (try std.num.parse_u64(raw)).ok() else { continue }
+        if limit == 0 { continue }
+        let max_raw = read_trimmed("$dir/constraint_${c}_max_power_uw")
+        if (try std.num.parse_u64(max_raw)).ok() is .Some(max) && limit > max { continue }
+        let name = read_trimmed("$dir/constraint_${c}_name")
+        let what = if name.is_empty() { "constraint $c" } else { name }
+        out.push(SensorInfo { name: "powercap/$key/constraint_$c", kind: "watt-limit",
+            label: "$label $what limit", value: measured_value(raw, 1000000, "W") })
+    }
+}
+
+priv fn append_powercap(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
+    let base = join_root(root, "/sys/class/powercap")
+    let seen: Map<str, bool> = Map.new()
+    for name in list_sorted_names(base) {
+        if name.starts_with("intel-rapl:") {
+            append_powercap_domain(mut out, "$base/$name", name, mut seen)
+        }
+    }
+    let nested = "$base/intel-rapl"
+    for name in list_sorted_names(nested) {
+        if name.starts_with("intel-rapl:") {
+            append_powercap_domain(mut out, "$nested/$name", name, mut seen)
+        }
+    }
+}
+
 priv fn append_linux_health(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
+    append_thermal_trips(mut out, root)
+    append_powercap(mut out, root)
     append_pressure(mut out, root)
     append_network_health(mut out, root)
 }

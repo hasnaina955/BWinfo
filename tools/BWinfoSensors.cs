@@ -23,6 +23,9 @@ internal static class BWinfoSensors
     static readonly ManualResetEvent Stop = new ManualResetEvent(false);
     static readonly HashSet<string> Ids = new HashSet<string>(StringComparer.Ordinal);
     static readonly List<Reading> Clocks = new List<Reading>();
+    static readonly List<Reading> Details = new List<Reading>();
+    static readonly string[] SpdTiming = { "tCK", null, "tAA", "tRCD", "tRP", "tRAS", "tRC" };
+    static bool hasInterval;
     static int count;
 
     [DllImport("kernel32.dll")]
@@ -65,19 +68,50 @@ internal static class BWinfoSensors
     static void Collect(IHardware hardware)
     {
         bool memory = hardware.HardwareType == HardwareType.Memory;
-        if (memory && !hardware.Identifier.ToString().StartsWith("/memory/dimm/", StringComparison.Ordinal)) return;
+        string dimmId = memory ? hardware.Identifier.ToString() : null;
+        if (memory && !dimmId.StartsWith("/memory/dimm/", StringComparison.Ordinal)) return;
         hardware.Update();
         foreach (ISensor sensor in hardware.Sensors)
         {
             if (count == Capacity) return;
-            // Other DIMM temperature indices are fixed SPD resolution and limits.
-            if (memory && (sensor.SensorType != SensorType.Temperature || sensor.Index != 0)) continue;
             float? sample = sensor.Value;
             if (!sample.HasValue) continue;
             float value = sample.Value;
             if (Single.IsNaN(value) || Single.IsInfinity(value)) continue;
+            if (memory)
+            {
+                // Only the common DDR4/DDR5 SPD minima have these indices in 0.9.6.
+                // They are specifications, distinct from the active memory clock.
+                if (sensor.SensorType == SensorType.Timing && Details.Count < Capacity)
+                {
+                    int timing = sensor.Index - 20;
+                    if (timing >= 0 && timing < SpdTiming.Length && SpdTiming[timing] != null &&
+                        value > 0 && value <= 100)
+                    {
+                        string label = "DIMM #" + dimmId.Substring("/memory/dimm/".Length) +
+                                       " SPD " + SpdTiming[timing] + " min";
+                        Details.Add(new Reading("Timing", sensor.Identifier.ToString(), label, value));
+                    }
+                }
+                // Other DIMM temperature indices are fixed SPD resolution and limits.
+                if (sensor.SensorType != SensorType.Temperature || sensor.Index != 0) continue;
+            }
             switch (sensor.SensorType)
             {
+                case SensorType.Control:
+                    // Read only the reported Super I/O output, never the control object.
+                    if (hardware.HardwareType == HardwareType.SuperIO && value >= 0 && value <= 100 &&
+                        Details.Count < Capacity)
+                        Details.Add(new Reading("Control", sensor.Identifier.ToString(),
+                                                sensor.Name + " control level", value));
+                    continue;
+                case SensorType.Load:
+                    // GenericCpu's index 1 is the maximum logical thread load. Total and
+                    // individual thread loads already come from the native reader.
+                    if (hasInterval && hardware.HardwareType == HardwareType.Cpu && sensor.Index == 1 &&
+                        sensor.Name == "CPU Core Max" && value >= 0 && value <= 100 && Details.Count < Capacity)
+                        Details.Add(new Reading("Load", sensor.Identifier.ToString(), "Busiest thread load", value));
+                    continue;
                 case SensorType.Temperature: if (value <= 0 || value > (memory ? 125 : 200)) continue; break;
                 case SensorType.Fan: if (value < 0 || value > 100000) continue; break;
                 case SensorType.Flow: if (value < 0 || value > 10000) continue; break;
@@ -120,9 +154,14 @@ internal static class BWinfoSensors
         {
             if (disk.IsNVMe || disk.DriveNumber < 0 || disk.DriveNumber > 65535 ||
                 (disk.BusType != StorageBusType.BusTypeAta && disk.BusType != StorageBusType.BusTypeSata)) return;
+            // DiskInfoToolkit 1.1.2 replaces the attribute objects after a successful
+            // ATA refresh. A failed request can return with the old list intact.
+            var before = disk.Smart == null ? null : disk.Smart.SmartAttributes;
+            var previous = before != null && before.Count != 0 ? before[0] : null;
             disk.Update();
             var smart = disk.Smart;
-            if (smart == null) return;
+            if (smart == null || smart.SmartAttributes == null || smart.SmartAttributes.Count == 0 ||
+                Object.ReferenceEquals(previous, smart.SmartAttributes[0])) return;
             string number = disk.DriveNumber.ToString(CultureInfo.InvariantCulture);
             string id = "/ata/" + number + "/";
             string label = "Disk " + number + " ";
@@ -132,7 +171,6 @@ internal static class BWinfoSensors
                 Rows.Add(new Reading("Temperature", id + "temperature/0", label + "Temperature", temp.Value));
             if (life >= 0 && life <= 100 && Rows.Count < Capacity)
                 Rows.Add(new Reading("Life", id + "life/0", label + "Life remaining", life.Value));
-            if (smart.SmartAttributes == null) return;
             foreach (var item in smart.SmartAttributes)
             {
                 if (Rows.Count >= Capacity) break;
@@ -141,12 +179,40 @@ internal static class BWinfoSensors
                 string description;
                 switch (item.Info.Type)
                 {
+                    case SmartAttributeType.PowerOnHours:
+                        // The toolkit cannot resolve every vendor's time base. Do not
+                        // label unknown units or its default zero as measured hours.
+                        if (item.Info.ID == 9 && disk.DetectedTimeUnitType == TimeUnitType.PowerOnHours &&
+                            smart.DetectedPowerOnHours > 0 && smart.DetectedPowerOnHours <= 16777216 &&
+                            smart.DetectedPowerOnHours == item.Attribute.RawValueULong)
+                            Rows.Add(new Reading("PowerOnHours", id + "hours/0",
+                                                 label + "Power on", smart.DetectedPowerOnHours));
+                        continue;
                     case SmartAttributeType.ReallocatedSectorsCount: description = "Reallocated sectors"; break;
                     case SmartAttributeType.PendingSectorCount: description = "Pending sectors"; break;
                     case SmartAttributeType.UncorrectableSectorCount: description = "Uncorrectable sectors"; break;
                     case SmartAttributeType.CRCErrorCount: description = "CRC errors"; break;
                     case SmartAttributeType.ReallocationEventCount: description = "Reallocation events"; break;
                     case SmartAttributeType.PowerCycleCount: description = "Power cycles"; break;
+                    case SmartAttributeType.StartStopCount:
+                    case SmartAttributeType.SpinRetryCount:
+                    case SmartAttributeType.RecalibrationRetries:
+                    case SmartAttributeType.PowerOffRetractCount:
+                    case SmartAttributeType.LoadUnloadCycleCount:
+                    case SmartAttributeType.EndToEndError:
+                    case SmartAttributeType.UncorrectableErrors:
+                    case SmartAttributeType.OfflineUncorrectableErrors:
+                    case SmartAttributeType.UnsafeShutdownCount:
+                    case SmartAttributeType.UnexpectedPowerLoss:
+                    case SmartAttributeType.ProgramFailCount:
+                    case SmartAttributeType.EraseFailCount:
+                    case SmartAttributeType.BadBlockCount:
+                    case SmartAttributeType.WearLevelingCount:
+                    case SmartAttributeType.SATADownshiftCount:
+                        // Preserve the toolkit's vendor mapping, e.g. factory vs grown bad blocks.
+                        description = item.Info.Name;
+                        if (String.IsNullOrEmpty(description)) continue;
+                        break;
                     default: continue;
                 }
                 // The v1 float must represent the complete integer exactly.
@@ -264,13 +330,12 @@ internal static class BWinfoSensors
                         count = 0;
                         Ids.Clear();
                         Clocks.Clear();
+                        Details.Clear();
                         var devices = computer.Hardware;
                         foreach (IHardware hardware in devices)
                             if (hardware.HardwareType != HardwareType.Memory) TryCollect(hardware);
                         foreach (IHardware hardware in devices)
                             if (hardware.HardwareType == HardwareType.Memory) TryCollect(hardware);
-                        // A large number of per-core clocks must not evict CPU or board telemetry.
-                        foreach (var clock in Clocks) Add(clock);
                         // Never refresh an old disk sample's timestamp. A blocked drive
                         // must neither stall nor prematurely expire the main reader.
                         DiskSample disk = latestDisk;
@@ -280,7 +345,11 @@ internal static class BWinfoSensors
                             foreach (var row in disk.Rows) Add(row);
                             start = Math.Min(start, disk.Tick);
                         }
+                        // Preserve live CPU, board and disk readings on large systems.
+                        foreach (var clock in Clocks) Add(clock);
+                        foreach (var detail in Details) Add(detail);
                         Publish(view, version = unchecked(version + 2), start);
+                        hasInterval = true;
                         if (previous < 0)
                         {
                             try { computer.IsMemoryEnabled = true; }

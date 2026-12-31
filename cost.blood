@@ -1,0 +1,143 @@
+namespace bwinfo
+
+// One independent flat price per currency. A missing price differs from free energy.
+// Reprice the underlying Wh on display, never mutate energy history for a price edit.
+@derive(Copy, std.Json)
+priv struct Tariffs {
+    selected: u64 = 0,
+    inr: f64 = -1.0,
+    eur: f64 = -1.0,
+    usd: f64 = -1.0,
+}
+
+priv fn currency(i: u64) -> str {
+    match i { 0 => "INR", 1 => "EUR", _ => "USD" }
+}
+
+priv fn price(t: Tariffs) -> f64 {
+    match t.selected { 0 => t.inr, 1 => t.eur, _ => t.usd }
+}
+
+priv fn set_price(mut t: Tariffs, value: f64) {
+    if t.selected == 0 { t.inr = value }
+    else if t.selected == 1 { t.eur = value }
+    else { t.usd = value }
+}
+
+// Parse decimal digits directly, also accepting decimal comma. Reject ambiguous
+// thousands separators, scientific notation, silent rounding and non-finite prices.
+priv fn tariff_number(raw: str) -> Option<f64> {
+    let text = raw.trim()
+    if text.is_empty() || text.len() > 12 { return .None }
+    let scaled = 0u64
+    let divisor = 1u64
+    let decimal = false
+    let digits = false
+    for i in 0u64..text.len() {
+        let c = text.byte(i)
+        if c == 46 || c == 44 {
+            if decimal { return .None }
+            decimal = true
+        } else {
+            if c < 48 || c > 57 { return .None }
+            digits = true
+            scaled = scaled * 10 + c.to_u64() - 48
+            if decimal { divisor *= 10 }
+            if divisor > 10000 { return .None }
+        }
+    }
+    if !digits || (decimal && divisor == 1) || scaled > 10000 * divisor { return .None }
+    .Some(scaled.to_f64() / divisor.to_f64())
+}
+
+priv fn decimal_price(n: f64) -> str {
+    if !(n >= 0.0 && n <= 1.0e14) { return "—" }
+    let scaled = (n * 10000.0 + 0.5).to_u64()
+    let frac = "${10000 + scaled % 10000}"
+    let digits = if scaled % 100 == 0 { 3u64 } else { 5u64 }
+    "${scaled / 10000}.${frac[1..digits]}"
+}
+
+priv fn cost_amount(wh: f64, rate: f64) -> str {
+    if !(wh >= 0.0 && rate >= 0.0) { return "—" }
+    let amount = wh / 1000.0 * rate
+    if amount > 0.0 && amount < 0.00005 { return "<0.0001" }
+    decimal_price(amount)
+}
+
+priv fn tracked_cost(total: EnergyTotal, rate: f64) -> str {
+    if total.seconds > 0.0 { cost_amount(total.wh, rate) } else { "—" }
+}
+
+priv fn configure_tariffs(mut e: EnergyTracker, live: bool) needs { std.sys.Env, std.sys.Fs } {
+    if live {
+        let path = energy_path()
+        if !path.is_empty() {
+            e.tariff_path = "$path.rates"
+            if (try std.sys.Fs.stat(e.tariff_path)).ok() is .Some(meta) {
+                if meta.kind == .File && meta.len <= 1024 {
+                    if (try std.json.decode<Tariffs>(read_trimmed(e.tariff_path))).ok() is .Some(saved) {
+                        let valid = saved.selected < 3
+                        for x in [saved.inr, saved.eur, saved.usd] {
+                            if !(x == -1.0 || (x >= 0.0 && x <= 10000.0)) { valid = false }
+                        }
+                        if valid { e.tariffs = saved }
+                    }
+                }
+            }
+        }
+    }
+    // Session overrides do not write to the user's saved price book.
+    let code = std.sys.Env.var("BWINFO_CURRENCY") ?? ""
+    for i in 0u64..3u64 {
+        if code == currency(i) { e.tariffs.selected = i; e.tariff_path = "" }
+    }
+    if std.sys.Env.var("BWINFO_PRICE_PER_KWH") is .Some(text) {
+        let rate = tariff_number(text) ?? -1.0
+        set_price(mut e.tariffs, rate)
+        e.tariff_path = ""
+    }
+    if !code.is_empty() && code != currency(e.tariffs.selected) {
+        e.tariffs = Tariffs {}
+        e.tariff_path = ""
+    }
+}
+
+priv fn flush_tariffs(mut e: EnergyTracker) needs { std.sys.Fs } {
+    if !e.tariff_dirty { return }
+    e.tariff_dirty = false
+    if !e.tariff_path.is_empty() {
+        e.tariff_error = (try std.sys.Fs.write_atomic(e.tariff_path, std.json.encode(e.tariffs))).is_err()
+    }
+}
+
+priv fn energy_cost_line(e: EnergyTracker) -> str {
+    let t = e.tariffs
+    let rate = price(t)
+    let source = e.current.source
+    if source == 0 || rate < 0.0 { return "" }
+    let code = currency(t.selected)
+    "   ${code}/h ${cost_amount(e.current.watts, rate)}   Session cost ${code} ${tracked_cost(e.session[source], rate)}"
+}
+
+test "flat prices keep missing, zero, precision and each currency distinct" {
+    assert tariff_number(" 8.50 ") == .Some(8.5)
+    assert tariff_number("0,3156") == .Some(0.3156)
+    assert tariff_number(".25") == .Some(0.25)
+    for bad in ["", "NaN", "inf", "-1", "1.2.3", "0.00123", "1e3", "1.", "10001"] {
+        assert tariff_number(bad).is_none()
+    }
+    let t = Tariffs {}
+    assert tracked_cost(EnergyTotal {}, 0.0) == "—"
+    assert cost_amount(0.0, price(t)) == "—"
+    set_price(mut t, 8.5)
+    assert cost_amount(1500.0, price(t)) == "12.75"
+    t.selected = 1
+    set_price(mut t, 0.31)
+    assert cost_amount(100.0, price(t)) == "0.0310"
+    assert cost_amount(0.01, price(t)) == "<0.0001"
+    t.selected = 2
+    set_price(mut t, 0.0)
+    assert cost_amount(2500.0, price(t)) == "0.00"
+    assert t.inr == 8.5 && t.eur == 0.31
+}

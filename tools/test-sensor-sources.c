@@ -212,6 +212,10 @@ static void test_monitor(void) {
     emit_monitor_data(&rows, &first, ohm, "/gpu/0/temperature/0", "Temperature", "CPU", 35);
     emit_monitor_data(&rows, &first, lhm, "/lpc/nct/fan/1", "Fan", "Case", 0);
     emit_monitor_data(&rows, &first, lhm, "/amdcpu/0/clock/1", "Clock", "Core", 3200);
+    emit_monitor_data(&rows, &first, lhm, "/amdcpu/0/load/1", "Load", "Busiest thread", 60);
+    emit_monitor_data(&rows, &first, lhm, "/lpc/nct6687d/0/control/1", "Control", "Pump", 50);
+    emit_monitor_data(&rows, &first, lhm, "/memory/dimm/0/timing/20", "Timing", "tCK", 0.625);
+    emit_monitor_data(&rows, &first, lhm, "/ata/2/hours/0", "PowerOnHours", "Power on", 888);
     emit_monitor_data(&rows, &first, lhm, "/amdcpu/0/temperature/2", "Temperature", "Die", NAN);
     emit_monitor_data(&rows, &first, lhm, "/amdcpu/0/temperature/2", "Temperature", "Die", 999);
     assert(rows.len == len);
@@ -292,6 +296,15 @@ static void test_advanced_channels(void) {
         { 0, "Life", "/ata/2/life/0", "Disk 2 Life remaining" },
         { 0, "SmartRaw", "/ata/2/smart/197", "Disk 2 SMART 197 Pending sectors" },
         { 16777216, "SmartRaw", "/ata/2/smart/12", "Disk 2 SMART 12 Power cycles" },
+        { 0, "Control", "/lpc/nct6687d/0/control/0", "CPU Fan control level" },
+        { 42.5f, "Control", "/lpc/nct6687d/0/control/1", "Pump Fan control level" },
+        { 100, "Load", "/amdcpu/0/load/1", "Busiest thread load" },
+        { 0.625f, "Timing", "/memory/dimm/2/timing/20", "DIMM #2 SPD tCK min" },
+        { 13.75f, "Timing", "/memory/dimm/2/timing/22", "DIMM #2 SPD tAA min" },
+        { 45, "Timing", "/memory/dimm/2/timing/26", "DIMM #2 SPD tRC min" },
+        { 6284, "PowerOnHours", "/ata/2/hours/0", "Disk 2 Power on" },
+        { 14, "SmartRaw", "/ata/2/smart/193", "Disk 2 SMART 193 Load/Unload Cycle Count" },
+        { 99, "Control", "/lpc/nct6687d/0/control/0", "Duplicate" },
         { 800, "Fan", "/lpc/nct/0/fan/0", "Duplicate" },
         { 100, "Life", "/ata/2/life/0", "Duplicate" }
     };
@@ -310,6 +323,13 @@ static void test_advanced_channels(void) {
     assert(strstr(rows.data, "disk-life") && strstr(rows.data, "0 %"));
     assert(strstr(rows.data, "disk-smart") && strstr(rows.data, "lhm/ata/2/smart/197"));
     assert(strstr(rows.data, "0 raw") && strstr(rows.data, "16777216 raw"));
+    assert(strstr(rows.data, "board-fan-control") && strstr(rows.data, "LHM Board Pump Fan control level"));
+    assert(strstr(rows.data, "\"value\":\"0.0 %\"") && strstr(rows.data, "42.5 %"));
+    assert(strstr(rows.data, "cpu-max-load") && strstr(rows.data, "100.0 %"));
+    assert(strstr(rows.data, "memory-spd-timing") && strstr(rows.data, "0.625 ns"));
+    assert(strstr(rows.data, "13.750 ns") && strstr(rows.data, "45.000 ns"));
+    assert(strstr(rows.data, "disk-power-hours") && strstr(rows.data, "6284 h"));
+    assert(strstr(rows.data, "lhm/ata/2/smart/193") && strstr(rows.data, "14 raw"));
     assert(!strstr(rows.data, "Duplicate"));
     free(rows.data);
 
@@ -318,7 +338,29 @@ static void test_advanced_channels(void) {
         { NAN, "Clock", "/amdcpu/0/clock/1", "Not finite" },
         { INFINITY, "Flow", "/lpc/ec/flow/1", "Not finite" },
         { 38, "Factor", "/intelcpu/0/factor/1", "Not a Zen multiplier" },
-        { 70, "Load", "/amdcpu/0/load/1", "Load" },
+        { 70, "Load", "/amdcpu/0/load/0", "Duplicate total load" },
+        { 70, "Load", "/amdcpu/0/load/2", "Duplicate thread load" },
+        { 101, "Load", "/amdcpu/0/load/1", "Invalid maximum" },
+        { 70, "Load", "/gpu-amd/0/load/1", "Duplicate GPU load" },
+        { 70, "Load", "/amdcpu/0/load/01", "Ambiguous" },
+        { 101, "Control", "/lpc/nct6687d/0/control/1", "High" },
+        { -1, "Control", "/lpc/nct6687d/0/control/2", "Negative" },
+        { 50, "Control", "/lpc/nct6687d/0/fan/1", "RPM channel" },
+        { 50, "Control", "/lpc/ec/control/1", "Missing slot" },
+        { 50, "Control", "/lpc//0/control/0", "Missing chip" },
+        { 50, "Control", "/lpc/nct6687d/00/control/1", "Ambiguous slot" },
+        { 50, "Control", "/lpc/nct6687d/0/control/1/2", "Extra segment" },
+        { 50, "Control", "/amdcpu/0/control/1", "CPU control" },
+        { 50, "Control", "/gpu-amd/0/control/1", "GPU control" },
+        { 0, "Timing", "/memory/dimm/1/timing/20", "Missing timing" },
+        { 1, "Timing", "/memory/dimm/1/timing/21", "Maximum" },
+        { 1, "Timing", "/memory/dimm/1/timing/27", "Different DDR indices" },
+        { 101, "Timing", "/memory/dimm/1/timing/22", "High" },
+        { 1, "Timing", "/memory/dimm/1/temperature/0", "Not a timing" },
+        { 0, "PowerOnHours", "/ata/0/hours/0", "Missing hours" },
+        { 7.5f, "PowerOnHours", "/ata/0/hours/0", "Fractional hours" },
+        { 7, "PowerOnHours", "/ata/0/smart/9", "Wrong unit" },
+        { 7, "PowerOnHours", "/nvme/0/hours/0", "Duplicate NVMe" },
         { 70, "Clock", "/gpu/0/clock/0", "GPU" },
         { 99, "Temperature", "/memory/dimm/2/temperature/4", "Critical limit" },
         { 70, "Temperature", "/memory/dimm/2/temperature/00", "Ambiguous" },

@@ -884,9 +884,12 @@ static void prime_cpu_load(void) {
 
 static int sample_cpu_load_pct(double *out_pct) {
     FILETIME fi, fk, fu;
-    if (!GetSystemTimes(&fi, &fk, &fu)) return 0;
+    if (!GetSystemTimes(&fi, &fk, &fu)) {
+        has_prev = 0;
+        return 0;
+    }
     uint64_t idle = ft_to_u64(fi), kern = ft_to_u64(fk), user = ft_to_u64(fu);
-    if (!has_prev) {
+    if (!has_prev || idle < prev_idle || kern < prev_kern || user < prev_user) {
         prev_idle = idle; prev_kern = kern; prev_user = user;
         has_prev = 1;
         return 0;
@@ -894,11 +897,8 @@ static int sample_cpu_load_pct(double *out_pct) {
     uint64_t di = idle - prev_idle;
     uint64_t dt = (kern - prev_kern) + (user - prev_user);
     prev_idle = idle; prev_kern = kern; prev_user = user;
-    if (dt == 0) return 0;
-    double busy = (dt > di) ? (double)(dt - di) / (double)dt * 100.0 : 0.0;
-    if (busy < 0.0) busy = 0.0;
-    if (busy > 100.0) busy = 100.0;
-    *out_pct = busy;
+    if (!dt || di > dt) return 0;
+    *out_pct = (double)(dt - di) / (double)dt * 100.0;
     return 1;
 }
 
@@ -996,21 +996,25 @@ static int cpu_interval(const CpuTimes *a, const CpuTimes *b, double *value) {
     return 1;
 }
 
+static ULONG previous_core_size;
+
 static int emit_core_times(StrBuf *sb, int *first) {
     static CpuTimes previous[64];
-    static ULONG previous_size;
     // A single group has an unambiguous mapping to PDH's cpu0,N IDs.
     // Larger systems and unrecognized SDK structures use the PDH fallback.
-    if (GetActiveProcessorGroupCount() != 1) return 0;
+    if (GetActiveProcessorGroupCount() != 1) {
+        previous_core_size = 0;
+        return 0;
+    }
     QuerySystemFn query = (QuerySystemFn)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation");
     CpuTimes times[64];
     ULONG bytes = 0;
     if (!query || query(SystemProcessorPerformanceInformation, times, sizeof(times), &bytes) < 0 ||
         !bytes || bytes > sizeof(times) || bytes != GetActiveProcessorCount(0) * sizeof(CpuTimes)) {
-        previous_size = 0;
+        previous_core_size = 0;
         return 0;
     }
-    if (previous_size == bytes) {
+    if (previous_core_size == bytes) {
         for (unsigned i = 0; i < bytes / sizeof(CpuTimes); ++i) {
             double pct;
             if (!cpu_interval(&previous[i], &times[i], &pct)) continue;
@@ -1022,7 +1026,7 @@ static int emit_core_times(StrBuf *sb, int *first) {
         }
     }
     memcpy(previous, times, bytes);
-    previous_size = bytes;
+    previous_core_size = bytes;
     return 1;
 }
 
@@ -1041,19 +1045,33 @@ typedef struct {
 
 static Metric metrics[] = {
     {W_CPU_RATES, L"\\Processor Information(*)\\% Processor Time", "cpu-core-load", "CPU", "%", 1, 1, NULL},
-    {W_CPU_RATES, L"\\Processor Information(*)\\Processor Frequency", "cpu-clock", "CPU clock", " MHz", 1, 1, NULL},
+    // The OS request and the measured clock can diverge on autonomous boost.
+    {W_CPU_RATES, L"\\Processor Information(*)\\Processor Frequency", "cpu-clock", "CPU requested clock", " MHz", 1, 1, NULL},
+    {W_CPU_RATES, L"\\Processor Information(*)\\Actual Frequency", "cpu-actual-clock", "CPU measured clock", " MHz", 1, 1, NULL},
+    {W_CPU_RATES, L"\\Processor Information(*)\\% Processor Utility", "cpu-utility", "CPU utility vs nominal", "%", 1, 2, NULL},
+    {W_CPU_RATES, L"\\Processor Information(*)\\% Processor Performance", "cpu-performance", "CPU active performance vs nominal", "%", 1, 2, NULL},
+    {W_CPU_RATES, L"\\Processor Information(*)\\Parking Status", "cpu-parked", "CPU parked (1 = yes)", "", 1, 0, NULL},
+    {W_CPU_RATES, L"\\Processor Information(*)\\Idle Break Events/sec", "cpu-idle-breaks", "CPU idle wakeups", " /s", 1, 1, NULL},
+    {W_CPU_RATES, L"\\Processor Information(*)\\Interrupts/sec", "cpu-interrupt-rate", "CPU interrupts", " /s", 1, 1, NULL},
+    {W_CPU_RATES, L"\\Processor Information(*)\\DPCs Queued/sec", "cpu-dpc-rate", "CPU DPCs queued", " /s", 1, 1, NULL},
     {W_CPU_RATES, L"\\Processor Information(*)\\% User Time", "cpu-user", "CPU user time", "%", 1, 1, NULL},
     // Privileged time includes time servicing interrupts and DPCs.
     {W_CPU_RATES, L"\\Processor Information(*)\\% Privileged Time", "cpu-kernel", "CPU kernel time", "%", 1, 1, NULL},
     {W_CPU_RATES, L"\\Processor Information(*)\\% Interrupt Time", "cpu-interrupt", "CPU interrupt time", "%", 1, 2, NULL},
     {W_CPU_RATES, L"\\Processor Information(*)\\% DPC Time", "cpu-dpc", "CPU DPC time", "%", 1, 2, NULL},
-    {W_DISK_RATES, L"\\PhysicalDisk(*)\\Disk Read Bytes/sec", "disk-read", "Read", " MiB/s", 1048576, 1, NULL},
-    {W_DISK_RATES, L"\\PhysicalDisk(*)\\Disk Write Bytes/sec", "disk-write", "Write", " MiB/s", 1048576, 1, NULL},
+    {W_DISK_RATES, L"\\PhysicalDisk(*)\\Disk Read Bytes/sec", "disk-read", "Read", " MiB/s", 1048576, 3, NULL},
+    {W_DISK_RATES, L"\\PhysicalDisk(*)\\Disk Write Bytes/sec", "disk-write", "Write", " MiB/s", 1048576, 3, NULL},
     {W_DISK_RATES, L"\\PhysicalDisk(*)\\Current Disk Queue Length", "disk-queue", "Disk queue", "", 1, 1, NULL},
     {W_DISK_RATES, L"\\PhysicalDisk(*)\\Disk Reads/sec", "disk-read-iops", "Disk reads", " IOPS", 1, 1, NULL},
     {W_DISK_RATES, L"\\PhysicalDisk(*)\\Disk Writes/sec", "disk-write-iops", "Disk writes", " IOPS", 1, 1, NULL},
     {W_DISK_RATES, L"\\PhysicalDisk(*)\\Avg. Disk sec/Read", "disk-read-latency", "Mean read latency", " ms", 0.001, 3, NULL},
     {W_DISK_RATES, L"\\PhysicalDisk(*)\\Avg. Disk sec/Write", "disk-write-latency", "Mean write latency", " ms", 0.001, 3, NULL},
+    {W_DISK_RATES, L"\\PhysicalDisk(*)\\% Idle Time", "disk-active", "Disk active time", "%", 1, 2, NULL},
+    {W_DISK_RATES, L"\\PhysicalDisk(*)\\Avg. Disk Read Queue Length", "disk-read-queue", "Mean outstanding reads", "", 1, 3, NULL},
+    {W_DISK_RATES, L"\\PhysicalDisk(*)\\Avg. Disk Write Queue Length", "disk-write-queue", "Mean outstanding writes", "", 1, 3, NULL},
+    {W_DISK_RATES, L"\\PhysicalDisk(*)\\Avg. Disk Bytes/Read", "disk-read-size", "Mean read size", " KiB", 1024, 3, NULL},
+    {W_DISK_RATES, L"\\PhysicalDisk(*)\\Avg. Disk Bytes/Write", "disk-write-size", "Mean write size", " KiB", 1024, 3, NULL},
+    {W_DISK_RATES, L"\\PhysicalDisk(*)\\Split IO/Sec", "disk-splits", "Split disk operations", " /s", 1, 1, NULL},
     {W_NET_RATES, L"\\Network Interface(*)\\Bytes Received/sec", "net-rx", "Receive", " MiB/s", 1048576, 1, NULL},
     {W_NET_RATES, L"\\Network Interface(*)\\Bytes Sent/sec", "net-tx", "Transmit", " MiB/s", 1048576, 1, NULL},
     {W_NET_RATES, L"\\Network Interface(*)\\Packets Received/sec", "net-rx-pps", "Receive rate", " packets/s", 1, 1, NULL},
@@ -1065,6 +1083,14 @@ static Metric metrics[] = {
     {W_SENSORS, L"\\Memory\\Pages Input/sec", "memory-pages-in", "Pages read from disk", " pages/s", 1, 1, NULL},
     {W_SENSORS, L"\\Memory\\Pages Output/sec", "memory-pages-out", "Pages written to disk", " pages/s", 1, 1, NULL},
     {W_SENSORS, L"\\Memory\\Page Faults/sec", "memory-page-faults", "Page faults (soft and hard)", " faults/s", 1, 1, NULL},
+    {W_SENSORS, L"\\Memory\\Page Reads/sec", "memory-page-reads", "Page read operations", " /s", 1, 1, NULL},
+    {W_SENSORS, L"\\Memory\\Page Writes/sec", "memory-page-writes", "Page write operations", " /s", 1, 1, NULL},
+    {W_SENSORS, L"\\Memory\\Modified Page List Bytes", "memory-modified", "Modified pages", " MiB", 1048576, 2, NULL},
+    {W_SENSORS, L"\\Memory\\Free & Zero Page List Bytes", "memory-free-zero", "Free and zeroed pages", " MiB", 1048576, 2, NULL},
+    {W_SENSORS, L"\\Memory\\Standby Cache Reserve Bytes", "memory-standby-reserve", "Standby cache (reserve)", " MiB", 1048576, 2, NULL},
+    {W_SENSORS, L"\\Memory\\Standby Cache Normal Priority Bytes", "memory-standby-normal", "Standby cache (normal)", " MiB", 1048576, 2, NULL},
+    {W_SENSORS, L"\\Memory\\Standby Cache Core Bytes", "memory-standby-core", "Standby cache (core)", " MiB", 1048576, 2, NULL},
+    {W_SENSORS, L"\\Memory\\System Driver Resident Bytes", "memory-drivers", "Resident system drivers", " MiB", 1048576, 2, NULL},
 };
 
 // PDH writes the names and values into caller-owned memory. Consume all
@@ -1105,28 +1131,55 @@ static PDH_FMT_COUNTERVALUE_ITEM_W *read_counter_items(PDH_HCOUNTER counter, DWO
     return read_counter_array(PdhGetFormattedCounterArrayW, counter, format, count);
 }
 
+// Parse only group,logical-processor. These ASCII identifiers are used on
+// every per-CPU counter, so avoid a Windows UTF-8 conversion for each row.
+static int cpu_instance(const wchar_t *src, char id[16]) {
+    unsigned n = 0, start = 0;
+    for (unsigned part = 0; part < 2; ++part) {
+        while (src[n] >= L'0' && src[n] <= L'9') {
+            if (n - start >= 5) return 0;
+            id[n] = (char)src[n];
+            n++;
+        }
+        if (n == start) return 0;
+        if (!part) {
+            if (src[n] != L',') return 0;
+            id[n++] = ',';
+            start = n;
+        }
+    }
+    id[n] = 0;
+    return src[n] == 0;
+}
+
 static void emit_metric_value(StrBuf *sb, int *first, const Metric *metric, const wchar_t *source,
                               const PDH_FMT_COUNTERVALUE *reading) {
     if (reading->CStatus != PDH_CSTATUS_VALID_DATA && reading->CStatus != PDH_CSTATUS_NEW_DATA) return;
-    if (!isfinite(reading->doubleValue) || reading->doubleValue < 0) return;
-    // Average timers can return zero when no requests completed in the interval.
-    if (!reading->doubleValue && !strcmp(metric->unit, " ms")) return;
+    double raw = reading->doubleValue;
+    if (!isfinite(raw) || raw < 0) return;
+    // Average timers and sizes have no denominator on an idle drive.
+    if (!raw && (!strcmp(metric->unit, " ms") || !strcmp(metric->unit, " KiB")
+                 || !strcmp(metric->unit, " MHz") || !strcmp(metric->kind, "cpu-performance"))) return;
+    if (!strcmp(metric->kind, "cpu-parked") && raw != 0 && raw != 1) return;
+    if (!strcmp(metric->kind, "disk-active")) {
+        // % Disk Time can exceed 100 with concurrent I/O. Use the time
+        // during which at least one request was outstanding instead.
+        if (raw > 100) return;
+        raw = 100.0 - raw;
+    }
     char instance[512], name[544], label[544], value[64];
     if (metric->section == W_SENSORS) {
         snprintf(name, sizeof(name), "memory/%s", metric->kind + strlen("memory-"));
         snprintf(label, sizeof(label), "%s", metric->description);
+    } else if (metric->section == W_CPU_RATES) {
+        if (!source || !cpu_instance(source, instance)) return;
+        snprintf(name, sizeof(name), "cpu%s", instance);
+        snprintf(label, sizeof(label), "%s %s", metric->description, instance);
     } else {
         if (!source || wcsstr(source, L"_Total")) return;
         wide_to_utf8(source, instance, sizeof(instance));
         if (!instance[0]) return;
-        if (metric->section == W_CPU_RATES) {
-            // Only group,logical-processor instances have per-core identities.
-            const char *comma = instance + strspn(instance, "0123456789");
-            if (comma == instance || *comma != ',') return;
-            const char *cpu = comma + 1;
-            if (!*cpu || cpu[strspn(cpu, "0123456789")]) return;
-            snprintf(name, sizeof(name), "cpu%s", instance);
-        } else if (metric->section == W_DISK_RATES) {
+        if (metric->section == W_DISK_RATES) {
             char *end;
             if (instance[0] < '0' || instance[0] > '9') return;
             unsigned long disk = strtoul(instance, &end, 10);
@@ -1137,14 +1190,22 @@ static void emit_metric_value(StrBuf *sb, int *first, const Metric *metric, cons
         }
         snprintf(label, sizeof(label), "%s %s", metric->description, instance);
     }
-    int n = snprintf(value, sizeof(value), "%.*f%s", metric->decimals, reading->doubleValue / metric->divisor, metric->unit);
+    int n = snprintf(value, sizeof(value), "%.*f%s", metric->decimals, raw / metric->divisor, metric->unit);
     if (n > 0 && (size_t)n < sizeof(value)) emit_sensor_item(sb, first, name, metric->kind, label, value);
+}
+
+static DWORD counter_format(const Metric *metric) {
+    DWORD format = PDH_FMT_DOUBLE | PDH_FMT_NOSCALE;
+    // Utility and performance are relative to nominal speed, including boost.
+    if (strcmp(metric->unit, "%") || !strcmp(metric->kind, "cpu-utility") ||
+        !strcmp(metric->kind, "cpu-performance") || !strcmp(metric->kind, "disk-active"))
+        format |= PDH_FMT_NOCAP100;
+    return format;
 }
 
 static void emit_metric(StrBuf *sb, int *first, const Metric *metric) {
     if (!metric->handle) return;
-    DWORD format = PDH_FMT_DOUBLE | PDH_FMT_NOSCALE;
-    if (strcmp(metric->unit, "%")) format |= PDH_FMT_NOCAP100;
+    DWORD format = counter_format(metric);
     if (metric->section == W_SENSORS) {
         PDH_FMT_COUNTERVALUE reading;
         if (PdhGetFormattedCounterValue(metric->handle, format, NULL, &reading) == ERROR_SUCCESS)
@@ -1252,6 +1313,19 @@ static void emit_nvme_lifetime(StrBuf *sb, int *first, const char *drive, const 
         snprintf(value, sizeof(value), "%.1f °C", (double)kelvin - 273.15);
         emit_sensor_item(sb, first, name, "disk-temp", label, value);
     }
+    // NVMe 1.4 SMART / Health log bytes 216-231. The two host-controlled
+    // thermal management levels have independent transition counts and times.
+    // Zero is also how controllers report an unsupported feature.
+    for (unsigned i = 0; i < 4; i++) {
+        uint32_t total;
+        memcpy(&total, page + 216 + i * 4, sizeof(total));
+        if (!total) continue;
+        unsigned level = 1 + (i & 1);
+        snprintf(name, sizeof(name), "%s/tmt%u", drive, level);
+        snprintf(label, sizeof(label), "%s thermal management %u %s", drive, level, i < 2 ? "transitions" : "time");
+        snprintf(value, sizeof(value), "%lu %s", (unsigned long)total, i < 2 ? "events" : "s");
+        emit_sensor_item(sb, first, name, i < 2 ? "disk-tmt-transitions" : "disk-tmt-time", label, value);
+    }
 }
 
 static void emit_drive_health(StrBuf *sb, int *first) {
@@ -1328,6 +1402,14 @@ typedef struct {
 } ADLPMAct_t;
 typedef int (*ADL2_OD5_Act_Fn)(void *, int, ADLPMAct_t *);
 typedef int (*ADL2_OD6_Pwr_Fn)(void *, int, int, int *);
+// AMD ADL SDK, ADLODNPerformanceStatus. No configuration or logging session
+// is required for this read-only snapshot. Clocks are in 10 kHz, voltage in mV.
+typedef struct {
+    int core, memory, dcef, gfx, uvd, vce, activity;
+    int core_level, memory_level, dcef_level, gfx_level, uvd_level, vce_level;
+    int bus_speed, lanes, max_lanes, vddc, vddci;
+} AdlStatus;
+typedef int (*ADL2_ODN_Status_Fn)(void *, int, AdlStatus *);
 
 static void *adl_malloc(int sz) {
     return malloc((size_t)(sz > 0 ? sz : 1));
@@ -1335,6 +1417,7 @@ static void *adl_malloc(int sz) {
 
 typedef struct {
     int index;
+    int no_status;
     char name[256];
 } AdlGpu;
 
@@ -1350,6 +1433,7 @@ static struct {
     ADL2_OD5_Temp_Fn pTemp;
     ADL2_OD5_Fan_Fn pFan;
     ADL2_OD5_Act_Fn pAct;
+    ADL2_ODN_Status_Fn pStatus;
     ADL2_OD6_Pwr_Fn pPwr;
     int adapter_count;
     int gpu_count;
@@ -1368,6 +1452,7 @@ static void start_adl(void) {
     adl.pTemp = (ADL2_OD5_Temp_Fn)GetProcAddress(mod, "ADL2_Overdrive5_Temperature_Get");
     adl.pFan = (ADL2_OD5_Fan_Fn)GetProcAddress(mod, "ADL2_Overdrive5_FanSpeed_Get");
     adl.pAct = (ADL2_OD5_Act_Fn)GetProcAddress(mod, "ADL2_Overdrive5_CurrentActivity_Get");
+    adl.pStatus = (ADL2_ODN_Status_Fn)GetProcAddress(mod, "ADL2_OverdriveN_PerformanceStatus_Get");
     adl.pPwr = (ADL2_OD6_Pwr_Fn)GetProcAddress(mod, "ADL2_Overdrive6_CurrentPower_Get");
     if (create && adl.destroy && adl.pNum && adl.pInfo && create(adl_malloc, 1, &adl.ctx) != 0)
         adl.ctx = NULL;
@@ -1395,6 +1480,7 @@ static void refresh_adl(int live, ULONGLONG now) {
             seen_bus[j] = arr[i].iBusNumber;
             AdlGpu *gpu = &adl.gpus[j];
             gpu->index = arr[i].iAdapterIndex;
+            gpu->no_status = 0;
             memcpy(gpu->name, arr[i].strAdapterName, sizeof(gpu->name) - 1);
             gpu->name[sizeof(gpu->name) - 1] = 0;
             trim_inplace(gpu->name);
@@ -1405,6 +1491,66 @@ static void refresh_adl(int live, ULONGLONG now) {
         adl.refresh_at = now + 15000;
     }
     free(arr);
+}
+
+static int read_adl_activity(AdlGpu *gpu, AdlStatus *out) {
+    AdlStatus status = {0};
+    status.activity = status.core_level = status.memory_level = -1;
+    if (adl.pStatus && !gpu->no_status) {
+        if (adl.pStatus(adl.ctx, gpu->index, &status) == 0 &&
+            (status.core > 0 || status.memory > 0)) {
+            *out = status;
+            return 1;
+        }
+        // Some drivers export the ODN symbol for cards without support.
+        // Retry on adapter rediscovery, never replay the previous sample.
+        gpu->no_status = 1;
+    }
+    ADLPMAct_t old = {0};
+    old.iSize = sizeof(old);
+    old.iActivityPercent = old.iCurrentPerformanceLevel = -1;
+    if (!adl.pAct || adl.pAct(adl.ctx, gpu->index, &old) != 0) return 0;
+    memset(out, 0, sizeof(*out));
+    out->activity = old.iActivityPercent;
+    out->core = old.iEngineClock;
+    out->memory = old.iMemoryClock;
+    out->vddc = old.iVddc;
+    out->core_level = old.iCurrentPerformanceLevel;
+    out->memory_level = -1;
+    out->lanes = old.iCurrentBusLanes;
+    out->max_lanes = old.iMaximumBusLanes;
+    return 1;
+}
+
+static void emit_adl_activity(StrBuf *sb, int *first, int gpu, const char *model, const AdlStatus *a) {
+    const struct { const char *id, *kind, *label, *format; int raw, min, max, divisor; } fields[] = {
+        {"load", "gpu-load", "Load", "%.0f%%", a->activity, 0, 100, 1},
+        {"clk_core", "gpu-clock", "Core Clock", "%.2f MHz", a->core, 1, 1000000, 100},
+        {"clk_mem", "gpu-clock", "Memory Clock", "%.2f MHz", a->memory, 1, 1000000, 100},
+        {"clk_dcef", "gpu-clock", "Display controller clock", "%.2f MHz", a->dcef, 1, 1000000, 100},
+        {"clk_uvd", "gpu-clock", "Video decode clock", "%.2f MHz", a->uvd, 1, 1000000, 100},
+        {"clk_vce", "gpu-clock", "Video encode clock", "%.2f MHz", a->vce, 1, 1000000, 100},
+        {"vddc", "gpu-volt", "Voltage", "%.3f V", a->vddc, 1, 3000, 1000},
+        {"vddci", "gpu-volt", "Memory controller voltage", "%.3f V", a->vddci, 1, 3000, 1000},
+        {"core_level", "gpu-perf-level", "Core performance level", "%.0f", a->core_level, a->core > 0 ? 0 : 1, 31, 1},
+        {"mem_level", "gpu-perf-level", "Memory performance level", "%.0f", a->memory_level, a->memory > 0 ? 0 : 1, 31, 1},
+    };
+    char name[64], label[320], value[64];
+    for (size_t i = 0; i < ARRAYSIZE(fields); i++) {
+        if (fields[i].raw < fields[i].min || fields[i].raw > fields[i].max) continue;
+        snprintf(name, sizeof(name), "gpu%d/%s", gpu, fields[i].id);
+        snprintf(label, sizeof(label), "%s %s", model, fields[i].label);
+        snprintf(value, sizeof(value), fields[i].format, (double)fields[i].raw / fields[i].divisor);
+        emit_sensor_item(sb, first, name, fields[i].kind, label, value);
+    }
+    if (a->lanes > 0 && a->lanes <= 32 && (a->max_lanes <= 0 || a->lanes <= a->max_lanes)) {
+        snprintf(name, sizeof(name), "gpu%d/pcie", gpu);
+        snprintf(label, sizeof(label), "%s PCIe link width", model);
+        if (a->max_lanes >= a->lanes && a->max_lanes <= 32)
+            snprintf(value, sizeof(value), "%d / %d lanes", a->lanes, a->max_lanes);
+        else snprintf(value, sizeof(value), "%d lanes", a->lanes);
+        emit_sensor_item(sb, first, name, "gpu-pcie-width", label, value);
+    }
 }
 
 static void emit_amd_adl_sensors(StrBuf *sb, int *first, int live) {
@@ -1419,7 +1565,7 @@ static void emit_amd_adl_sensors(StrBuf *sb, int *first, int live) {
             ADLTemp_t t;
             memset(&t, 0, sizeof(t));
             t.iSize = sizeof(t);
-            if (adl.pTemp(adl.ctx, idx, 0, &t) == 0 && t.iTemperature > 0) {
+            if (adl.pTemp(adl.ctx, idx, 0, &t) == 0 && t.iTemperature > 0 && t.iTemperature <= 200000) {
                 snprintf(sname, sizeof(sname), "gpu%d/temp", gpu_num);
                 snprintf(label, sizeof(label), "%s Temp", gname);
                 snprintf(val, sizeof(val), "%.1f °C", (double)t.iTemperature / 1000.0);
@@ -1430,8 +1576,9 @@ static void emit_amd_adl_sensors(StrBuf *sb, int *first, int live) {
             ADLFan_t fpct, frpm;
             memset(&fpct, 0, sizeof(fpct)); fpct.iSize = sizeof(fpct); fpct.iSpeedType = 1;
             memset(&frpm, 0, sizeof(frpm)); frpm.iSize = sizeof(frpm); frpm.iSpeedType = 2;
-            int ok_p = (adl.pFan(adl.ctx, idx, 0, &fpct) == 0);
-            int ok_r = (adl.pFan(adl.ctx, idx, 0, &frpm) == 0);
+            fpct.iFanSpeed = frpm.iFanSpeed = -1;
+            int ok_p = adl.pFan(adl.ctx, idx, 0, &fpct) == 0 && fpct.iFanSpeed >= 0 && fpct.iFanSpeed <= 100;
+            int ok_r = adl.pFan(adl.ctx, idx, 0, &frpm) == 0 && frpm.iFanSpeed >= 0 && frpm.iFanSpeed < 65535;
             if (ok_p || ok_r) {
                 snprintf(sname, sizeof(sname), "gpu%d/fan", gpu_num);
                 snprintf(label, sizeof(label), "%s Fan", gname);
@@ -1441,42 +1588,15 @@ static void emit_amd_adl_sensors(StrBuf *sb, int *first, int live) {
                 emit_sensor_item(sb, first, sname, "gpu-fan", label, val);
             }
         }
-        if (adl.pAct) {
-            ADLPMAct_t a;
-            memset(&a, 0, sizeof(a));
-            a.iSize = sizeof(a);
-            if (adl.pAct(adl.ctx, idx, &a) == 0) {
-                snprintf(sname, sizeof(sname), "gpu%d/load", gpu_num);
-                snprintf(label, sizeof(label), "%s Load", gname);
-                snprintf(val, sizeof(val), "%d%%", a.iActivityPercent);
-                emit_sensor_item(sb, first, sname, "gpu-load", label, val);
-
-                if (a.iEngineClock > 0) {
-                    snprintf(sname, sizeof(sname), "gpu%d/clk_core", gpu_num);
-                    snprintf(label, sizeof(label), "%s Core Clock", gname);
-                    snprintf(val, sizeof(val), "%.0f MHz", (double)a.iEngineClock / 100.0);
-                    emit_sensor_item(sb, first, sname, "gpu-clock", label, val);
-                }
-                if (a.iMemoryClock > 0) {
-                    snprintf(sname, sizeof(sname), "gpu%d/clk_mem", gpu_num);
-                    snprintf(label, sizeof(label), "%s Memory Clock", gname);
-                    snprintf(val, sizeof(val), "%.0f MHz", (double)a.iMemoryClock / 100.0);
-                    emit_sensor_item(sb, first, sname, "gpu-clock", label, val);
-                }
-                if (a.iVddc > 0) {
-                    snprintf(sname, sizeof(sname), "gpu%d/vddc", gpu_num);
-                    snprintf(label, sizeof(label), "%s Voltage", gname);
-                    snprintf(val, sizeof(val), "%.3f V", (double)a.iVddc / 1000.0);
-                    emit_sensor_item(sb, first, sname, "gpu-volt", label, val);
-                }
-            }
-        }
+        AdlStatus activity;
+        if (read_adl_activity(&adl.gpus[gpu_num], &activity))
+            emit_adl_activity(sb, first, gpu_num, gname, &activity);
         if (adl.pPwr) {
             int raw = 0;
             if (adl.pPwr(adl.ctx, idx, 0, &raw) == 0 && raw >= 0) {
                 snprintf(sname, sizeof(sname), "gpu%d/power", gpu_num);
                 snprintf(label, sizeof(label), "%s Power", gname);
-                snprintf(val, sizeof(val), "%.1f W", (double)raw / 256.0);
+                snprintf(val, sizeof(val), "%.3f W", (double)raw / 256.0);
                 emit_sensor_item(sb, first, sname, "gpu-power", label, val);
             }
         }
@@ -1601,10 +1721,21 @@ typedef struct {
     char description[512];
 } GpuAdapter;
 
-// Match both halves of the adapter LUID. Shared usage is system memory,
-// independent of the discrete VRAM capacity and valid for integrated GPUs.
+enum { GPU_DEDICATED, GPU_SHARED, GPU_COMMITTED, GPU_MEMORY_KINDS };
+static const struct {
+    const wchar_t *path;
+    const char *suffix, *kind, *label;
+} gpu_counters[GPU_MEMORY_KINDS] = {
+    {L"\\GPU Adapter Memory(*)\\Dedicated Usage", "vram", "gpu-vram", "VRAM"},
+    {L"\\GPU Adapter Memory(*)\\Shared Usage", "shared", "gpu-shared", "shared memory"},
+    {L"\\GPU Adapter Memory(*)\\Total Committed", "committed", "gpu-committed", "committed memory"},
+};
+
+// Match both halves of the adapter LUID. Shared and committed memory
+// are independent of discrete VRAM capacity and valid for integrated GPUs.
 static void emit_gpu_memory(StrBuf *sb, int *first, const GpuAdapter *adapters, unsigned count,
-                            const PDH_FMT_COUNTERVALUE_ITEM_W *item, int shared) {
+                            const PDH_FMT_COUNTERVALUE_ITEM_W *item, unsigned type) {
+    if (type >= GPU_MEMORY_KINDS) return;
     const PDH_FMT_COUNTERVALUE *reading = &item->FmtValue;
     if (reading->CStatus != PDH_CSTATUS_VALID_DATA && reading->CStatus != PDH_CSTATUS_NEW_DATA) return;
     if (reading->largeValue < 0 || !item->szName) return;
@@ -1615,14 +1746,14 @@ static void emit_gpu_memory(StrBuf *sb, int *first, const GpuAdapter *adapters, 
     for (unsigned j = 0; j < count; j++) {
         const GpuAdapter *gpu = &adapters[j];
         if ((DWORD)gpu->luid.HighPart != hi || gpu->luid.LowPart != lo) continue;
-        if (!shared && !gpu->dedicated) return;
+        if (type == GPU_DEDICATED && !gpu->dedicated) return;
         char name[48], label[544], value[96];
         double mib = (double)reading->largeValue / 1048576.0;
-        snprintf(name, sizeof(name), "gpu%u/%s", j, shared ? "shared" : "vram");
-        snprintf(label, sizeof(label), "%s %s", gpu->description, shared ? "shared memory" : "VRAM");
-        if (shared) snprintf(value, sizeof(value), "%.1f MiB", mib);
+        snprintf(name, sizeof(name), "gpu%u/%s", j, gpu_counters[type].suffix);
+        snprintf(label, sizeof(label), "%s %s", gpu->description, gpu_counters[type].label);
+        if (type != GPU_DEDICATED) snprintf(value, sizeof(value), "%.1f MiB", mib);
         else snprintf(value, sizeof(value), "%.1f / %.1f MiB", mib, (double)gpu->dedicated / 1048576.0);
-        emit_sensor_item(sb, first, name, shared ? "gpu-shared" : "gpu-vram", label, value);
+        emit_sensor_item(sb, first, name, gpu_counters[type].kind, label, value);
         return;
     }
 }
@@ -1634,8 +1765,7 @@ static int counter_start_sync;
 static int dxgi_scanned;
 static unsigned pdh_mask = 0;
 static PDH_HQUERY pdh_query = NULL;
-static PDH_HCOUNTER hc_vram = NULL;
-static PDH_HCOUNTER hc_shared = NULL;
+static PDH_HCOUNTER gpu_memory[GPU_MEMORY_KINDS];
 static PDH_HCOUNTER hc_tz = NULL;
 
 static void prepare_counters(unsigned mask) {
@@ -1645,7 +1775,8 @@ static void prepare_counters(unsigned mask) {
     if (pdh_mask != active) {
         if (pdh_query) PdhCloseQuery(pdh_query);
         pdh_query = NULL;
-        hc_vram = hc_shared = hc_tz = NULL;
+        memset(gpu_memory, 0, sizeof(gpu_memory));
+        hc_tz = NULL;
         pdh_mask = active;
         if (PdhOpenQueryW(NULL, 0, &pdh_query) == ERROR_SUCCESS && pdh_query) {
             for (size_t i = 0; i < ARRAYSIZE(metrics); i++) {
@@ -1654,11 +1785,9 @@ static void prepare_counters(unsigned mask) {
                 if (PdhAddEnglishCounterW(pdh_query, metrics[i].path, 0, &metrics[i].handle) != ERROR_SUCCESS)
                     metrics[i].handle = NULL;
             }
-            if (detailed && PdhAddEnglishCounterW(pdh_query, L"\\GPU Adapter Memory(*)\\Dedicated Usage", 0, &hc_vram) != ERROR_SUCCESS) {
-                hc_vram = NULL;
-            }
-            if (detailed && PdhAddEnglishCounterW(pdh_query, L"\\GPU Adapter Memory(*)\\Shared Usage", 0, &hc_shared) != ERROR_SUCCESS) {
-                hc_shared = NULL;
+            for (unsigned i = 0; detailed && i < GPU_MEMORY_KINDS; ++i) {
+                if (PdhAddEnglishCounterW(pdh_query, gpu_counters[i].path, 0, &gpu_memory[i]) != ERROR_SUCCESS)
+                    gpu_memory[i] = NULL;
             }
             if (detailed && PdhAddEnglishCounterW(pdh_query, L"\\Thermal Zone Information(*)\\High Precision Temperature", 0, &hc_tz) != ERROR_SUCCESS) {
                 hc_tz = NULL;
@@ -1738,15 +1867,14 @@ static void emit_dxgi_and_pdh_sensors(StrBuf *sb, int *first, int live, unsigned
             if (native_cores && !strcmp(metrics[i].kind, "cpu-core-load")) continue;
             emit_metric(sb, first, &metrics[i]);
         }
-        PDH_HCOUNTER gpu_memory[] = {hc_vram, hc_shared};
-        for (int shared = 0; shared < 2; shared++) {
-            if (!gpu_memory[shared]) continue;
+        for (unsigned type = 0; type < GPU_MEMORY_KINDS; type++) {
+            if (!gpu_memory[type]) continue;
             DWORD icnt;
-            PDH_FMT_COUNTERVALUE_ITEM_W *items = read_counter_items(gpu_memory[shared],
+            PDH_FMT_COUNTERVALUE_ITEM_W *items = read_counter_items(gpu_memory[type],
                 PDH_FMT_LARGE | PDH_FMT_NOSCALE | PDH_FMT_NOCAP100, &icnt);
             if (!items) continue;
             for (DWORD i = 0; i < icnt; i++)
-                emit_gpu_memory(sb, first, adapters, count, &items[i], shared);
+                emit_gpu_memory(sb, first, adapters, count, &items[i], type);
         }
         /* ACPI Thermal Zones (if motherboard exposes them) */
         if (hc_tz) {
@@ -2072,6 +2200,10 @@ static void emit_power(StrBuf *sb) {
 
 static StrBuf collect_json(int live, unsigned mask) {
     if (mask & W_CPU_RATES) prime_cpu_load();
+    else {
+        has_prev = 0;
+        previous_core_size = 0;
+    }
     if (mask & W_SENSORS) {
         start_windows_health();
         start_independent_sensors();
@@ -2175,6 +2307,9 @@ static uint64_t read_sample(uint8_t *buf, size_t len, int live, unsigned mask) {
 
 void bwinfo_win_stop_sensors(void) {
     join_inventory();
+    has_prev = 0;
+    previous_core_size = 0;
+    memset(nvme, 0, sizeof(nvme));
     stop_windows_health();
     discard_pending();
     stop_gpu_drivers();

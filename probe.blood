@@ -292,7 +292,7 @@ priv fn active_sensors(root: str) -> Vec<SensorInfo> needs { std.sys.Fs } {
     for name in tnames {
         let dir = "${thermal_dir}/${name}"
         let kind = read_trimmed("${dir}/type")
-        if name.starts_with("thermal_zone") {
+        if name.starts_with("thermal_zone") && is_all_digits(name, 12) {
             let temp_raw = read_trimmed("${dir}/temp")
             let value = if temp_raw.is_empty() {
                 ""
@@ -302,11 +302,13 @@ priv fn active_sensors(root: str) -> Vec<SensorInfo> needs { std.sys.Fs } {
             if !value.is_empty() {
                 out.push(SensorInfo { name: name.clone(), kind: "thermal", label: kind, value })
             }
-        } else if name.starts_with("cooling_device") {
-            let cur = read_trimmed("${dir}/cur_state")
-            let max = read_trimmed("${dir}/max_state")
-            let value = if cur.is_empty() && max.is_empty() { "" } else { "${cur}/${max}" }
-            out.push(SensorInfo { name: name.clone(), kind: "cooling", label: kind, value })
+        } else if name.starts_with("cooling_device") && is_all_digits(name, 14) {
+            let .Some(cur) = (try std.num.parse_u64(read_trimmed("${dir}/cur_state"))).ok() else { continue }
+            let .Some(max) = (try std.num.parse_u64(read_trimmed("${dir}/max_state"))).ok() else { continue }
+            if cur <= max {
+                let label = if kind.is_empty() { name.clone() } else { kind.clone() }
+                out.push(SensorInfo { name: name.clone(), kind: "cooling", label, value: "${cur}/${max}" })
+            }
         }
     }
     append_graphics(mut out, root)

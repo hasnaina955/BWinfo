@@ -32,8 +32,19 @@ priv fn hwmon_measurement(channel: str, attr: str, gpu: bool) -> (str, u64, str)
         if attr == "input" { return (if gpu { "gpu-temp" } else { "hwmon-temp" }, 1000, "°C") }
     } else if channel.starts_with("power") {
         if attr == "cap" { return ("watt-limit", 1000000, "W") }
+        if attr == "min" || attr == "max" || attr == "crit" { return ("power-limit", 1000000, "W") }
         if attr == "average" || attr == "input" {
             return (if gpu { "gpu-power" } else { "hwmon-power" }, 1000000, "W")
+        }
+    } else if channel.starts_with("in") && is_all_digits(channel, 2) && attr != "input" {
+        if attr == "average" { return (if gpu { "gpu-volt" } else { "hwmon-volt" }, 1000, "V") }
+        if attr == "min" || attr == "max" || attr == "lcrit" || attr == "crit" {
+            return ("volt-limit", 1000, "V")
+        }
+    } else if channel.starts_with("curr") && is_all_digits(channel, 4) && attr != "input" {
+        if attr == "average" { return ("hwmon-current", 1000, "A") }
+        if attr == "min" || attr == "max" || attr == "lcrit" || attr == "crit" {
+            return ("current-limit", 1000, "A")
         }
     } else if attr == "input" {
         if channel.starts_with("fan") { return (if gpu { "gpu-fan" } else { "hwmon-fan" }, 1, "RPM") }
@@ -47,17 +58,32 @@ priv fn hwmon_measurement(channel: str, attr: str, gpu: bool) -> (str, u64, str)
 }
 
 // A channel can expose just a max_alarm, which sorts after its label.
-priv fn hwmon_label(dir: str, files: Vec<str>, index: u64, channel: str) -> str needs { std.sys.Fs } {
+priv fn hwmon_label(dir: str, files: Vec<str>, index: u64, end: u64, channel: str) -> str needs { std.sys.Fs } {
     let prefix = "${channel}_"
     let start = index
     while start > 0 && files[start - 1].starts_with(prefix) { start -= 1 }
-    for i in start..files.len() {
+    for i in start..end {
         if !files[i].starts_with(prefix) { break }
         if files[i][prefix.len()..files[i].len()] == "label" {
             return read_trimmed("$dir/${files[i]}")
         }
     }
     ""
+}
+
+// pwmN is a raw 0-255 duty value, not a percentage. Only report it when the
+// controller exposes manual or automatic control; enable=0 means full speed.
+priv fn append_hwmon_pwm(mut out: Vec<SensorInfo>, dir: str, files: Vec<str>, index: u64, end: u64, chip: str, name: str) needs { std.sys.Fs } {
+    let .Some(file) = files.get_view(index) else { return }
+    let enable = read_trimmed("$dir/${file}_enable")
+    if enable != "1" && enable != "2" { return }
+    let raw = read_trimmed("$dir/$file")
+    let .Some(duty) = (try std.num.parse_u64(raw)).ok() else { return }
+    if duty > 255 { return }
+    let custom = hwmon_label(dir, files, index + 1, end, file)
+    let label = if custom.is_empty() { "$chip $file PWM" } else { "$chip $custom PWM" }
+    let value = "${tenths_text(duty.to_f64() * 100.0 / 255.0)}%"
+    out.push(SensorInfo { name: "$name/$file", kind: "fan-pwm", label, value })
 }
 
 priv fn append_hwmon(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
@@ -67,11 +93,16 @@ priv fn append_hwmon(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
         let chip = read_trimmed("$dir/name")
         let gpu = chip == "amdgpu" || chip == "nouveau" || chip == "i915" || chip == "xe" || chip == "radeon" || chip == "nvidia"
         let files = list_sorted_names(dir)
+        let count = if files.len() > 256 { 256u64 } else { files.len() }
         let last_channel = ""
         let custom = ""
         let faulted = ""
-        for i in 0u64..files.len() {
+        for i in 0u64..count {
             let .Some(file) = files.get_view(i) else { continue }
+            if file.starts_with("pwm") && is_all_digits(file, 3) {
+                append_hwmon_pwm(mut out, dir, files, i, count, chip, name)
+                continue
+            }
             let .Some(split) = (try file.find("_")).ok() else { continue }
             let channel = file[0..split]
             let attr = file[split + 1..file.len()]
@@ -80,6 +111,7 @@ priv fn append_hwmon(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
             let raw = read_trimmed("$dir/$file")
             let flag = kind == "hwmon-alarm" || kind == "hwmon-fault"
             if flag && raw != "0" && raw != "1" { continue }
+            if (kind.ends_with("-limit") || kind == "watt-limit") && raw.starts_with("-") { continue }
             // The ABI marks faulted readings as untrustworthy. In the sorted
             // directory, fanN_fault and tempN_fault precede the matching input.
             if kind == "hwmon-fault" && raw == "1" { faulted = channel.clone() }
@@ -87,7 +119,7 @@ priv fn append_hwmon(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
             if value.is_empty() { continue }
             if last_channel != channel {
                 last_channel = channel.clone()
-                custom = hwmon_label(dir, files, i, channel)
+                custom = hwmon_label(dir, files, i, count, channel)
                 if custom.is_empty() {
                     custom = if gpu && channel == "freq1" { "Core" }
                         else if gpu && channel == "freq2" { "Memory" }
@@ -98,6 +130,9 @@ priv fn append_hwmon(mut out: Vec<SensorInfo>, root: str) needs { std.sys.Fs } {
                 "crit" => " critical",
                 "cap" => " limit",
                 "average" => " average",
+                "min" => " minimum",
+                "max" => " maximum",
+                "lcrit" => " low critical",
                 _ => {
                     if flag {
                         let flag_name = attr.clone()

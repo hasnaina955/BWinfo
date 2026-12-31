@@ -1,0 +1,53 @@
+{
+  "v030": {
+    "requestedMs": 100,
+    "runs": 5,
+    "intervals": 200,
+    "medianMs": 100.0055,
+    "p95Ms": 101.154,
+    "maxMs": 104.916,
+    "late": 0,
+    "medianNumeric": 130.0,
+    "minNumeric": 130,
+    "maxNumeric": 132,
+    "imports": 0,
+    "helper": 0.0,
+    "staticSPD": 0.0,
+    "duplicateKeys": 0,
+    "incompleteCPU": 0
+  },
+  "v040": {
+    "requestedMs": 100,
+    "runs": 5,
+    "intervals": 200,
+    "medianMs": 99.988,
+    "p95Ms": 100.995,
+    "maxMs": 120.579,
+    "late": 0,
+    "medianNumeric": 234.0,
+    "minNumeric": 232,
+    "maxNumeric": 240,
+    "imports": 0,
+    "helper": 0.0,
+    "staticSPD": 0.0,
+    "duplicateKeys": 0,
+    "incompleteCPU": 0
+  },
+  "advanced040": {
+    "requestedMs": 500,
+    "runs": 1,
+    "intervals": 14,
+    "medianMs": 500.1345,
+    "p95Ms": 507.273,
+    "maxMs": 507.273,
+    "late": 0,
+    "medianNumeric": 335.0,
+    "minNumeric": 333,
+    "maxNumeric": 336,
+    "imports": 0,
+    "helper": 98.0,
+    "staticSPD": 12.0,
+    "duplicateKeys": 0,
+    "incompleteCPU": 0
+  }
+}

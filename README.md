@@ -11,7 +11,14 @@
 
 **[Download bwinfo.exe](https://github.com/hasnaina955/BWinfo/releases/latest/download/bwinfo.exe)** · [Watch Redline · 28 seconds](https://github.com/hasnaina955/BWinfo/raw/refs/heads/main/docs/redline/Redline.mp4) · [Windows benchmarks](docs/benchmarks/windows-2026-12-30/README.md) · [Hardware coverage](docs/coverage.md) · [CLI](#cli) · [Build from source](#building--testing)
 
-## Get BWinfo 0.3.0
+## BWinfo 0.4.0 candidate
+
+- On Windows, use **BWinfo-Setup.exe** for a per-user install with optional daily updates, or keep using the portable app. See [Windows setup and updates](docs/installation.md). Linux users can [install the Debian package](docs/linux-install.md) or extract a tarball. The Debian package is upgraded manually.
+- Open [Power](#power-and-electricity-use) to set a price per kWh in INR, EUR or USD. The dashboard shows the hourly, session and cumulative cost of tracked electricity.
+- Windows adds per-processor performance, parking and interrupt metrics, storage activity, and supported GPU readings. The optional reader adds fan control levels, ATA attributes and memory timing specifications. Linux adds hardware limits, thermal trip points, fan PWM and energy counters where available. Availability depends on hardware and permissions.
+- To check what your machine reports, see the [offline HWiNFO CSV comparison](docs/compare-coverage.md). The tool reads only the HWiNFO header. A count includes software counters and may include static specifications. It cannot establish equivalent hardware support.
+
+## Published downloads for BWinfo 0.3.0
 
 | Download | Best for |
 | --- | --- |
@@ -88,7 +95,7 @@ Run `bwinfo --ui` for the full dashboard or `bwinfo --overlay` for the compact C
 | PCI & USB | Inspect device IDs, vendors, slots, and drivers. |
 | System | Review CPU features, firmware, memory modules, graphics adapters, and displays. |
 | Alerts | Change temperature, CPU, and memory limits. Track current warnings, peak values, and threshold crossings. |
-| Power | View watts, average and peak draw, session kWh, cumulative kWh and the last 30 days monitored. |
+| Power | View live watts, session and cumulative kWh, estimated cost and the last 30 days monitored. |
 | Diagnostics | Review current warnings, hardware history, sensor coverage and missing data. Follow a finding to the relevant page. |
 
 Press **1–8** to change views, **Space** to pause or resume, **I** to cycle between 0.5, 1, 1.5, 3, and 5 seconds, **R** to rescan hardware, and **T** to toggle the theme. **Reset statistics** restarts session totals and preserves saved energy history.
@@ -118,6 +125,16 @@ Read the [diagnostics guide](docs/diagnostics.md) for thresholds, optional hardw
 ## Power and electricity use
 
 Open **Power** with **7** or run `bwinfo --ui --tab 6`. Leave the dashboard running or use `bwinfo.exe --tray` on Windows to track while the panel is hidden. **One electricity unit is 1 kWh**, equivalent to 1,000 W for one hour. The chart shows up to 60 consecutive samples. The average is time-weighted. For a terminal session use `bwinfo --energy --watch 1000`. The terminal shows its own session total and leaves saved history alone. The existing `--power` option still reports power supplies.
+
+### Set your electricity price
+
+Select **INR**, **EUR** or **USD**, choose **Set price per kWh**, enter the price of one unit from your bill and choose **Apply**. Each currency has its own saved price. A blank price means unknown. Zero means free. Enter up to four decimal places, using a dot or comma. Switching currency never resets your energy history.
+
+The hourly estimate uses current watts × price ÷ 1,000. Session, daily and cumulative amounts use tracked kWh at the currently selected price. Editing it recalculates the displayed cost for all tracked days. There is no exchange-rate conversion, tiered pricing, tax or fixed-fee calculation. Estimates based on component power inherit the uncertainty of the wattage estimate.
+
+BWinfo saves prices beside the energy file in `energy.json.rates`. For a temporary rate, set `BWINFO_CURRENCY` and `BWINFO_PRICE_PER_KWH` before starting the app or `--energy`. For example, at a constant 200 W and a sample INR 8.50 per kWh the cost is INR 1.70 per hour. Environment overrides leave saved prices unchanged.
+
+### Power sources
 
 The page keeps these totals separate.
 
