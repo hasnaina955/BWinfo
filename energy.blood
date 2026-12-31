@@ -1,0 +1,127 @@
+namespace bwinfo
+
+// AC input, battery output and modeled use have independent ledgers.
+@derive(Copy, std.Json)
+priv struct EnergyTotal {
+    wh: f64 = 0.0,
+    seconds: f64 = 0.0,
+    peak: f64 = -1.0,
+}
+
+@derive(std.Json)
+priv struct EnergyDay {
+    date: str,
+    wall: f64 = -1.0,
+    battery: f64 = -1.0,
+    estimate: f64 = -1.0,
+}
+
+@derive(std.Json)
+priv struct EnergyFile {
+    version: u64,
+    wall: EnergyTotal,
+    battery: EnergyTotal,
+    estimate: EnergyTotal,
+    days: Vec<EnergyDay>,
+}
+
+priv struct EnergyTracker {
+    current: PowerReading = PowerReading {},
+    settings: PowerSettings = PowerSettings {},
+    history: Vec<f32> = [],
+    session: [EnergyTotal; 4] = [EnergyTotal {}, EnergyTotal {}, EnergyTotal {}, EnergyTotal {}],
+    lifetime: [EnergyTotal; 4] = [EnergyTotal {}, EnergyTotal {}, EnergyTotal {}, EnergyTotal {}],
+    days: Vec<EnergyDay> = [],
+    previous_ns: u64 = 0,
+    connected: bool = false,
+    saving: bool = false,
+    dirty: bool = false,
+    saved_ns: u64 = 0,
+    path: str = "",
+    meter: bool = false,
+    meter_path: str = "",
+}
+
+priv fn power_source(source: u64) -> str {
+    match source {
+        1 => "Wall input",
+        2 => "Battery discharge",
+        3 => "Estimated PC",
+        _ => "Unavailable",
+    }
+}
+
+priv fn power_watts(value: f64) -> str {
+    if value < 0.0 { "—" } else { "${fmt_one_dec(value.to_f32())} W" }
+}
+
+// Six fractional digits keep small changes visible in the first minute.
+priv fn power_units(wh: f64) -> str {
+    if wh < 0.0 { return "—" }
+    let n = (wh * 1000.0 + 0.5).to_u64()
+    let fraction = "${1000000 + n % 1000000}"
+    "${n / 1000000}.${fraction[1..7]} kWh"
+}
+
+priv fn accumulate(mut total: EnergyTotal, wh: f64, seconds: f64, watts: f64) {
+    total.wh += wh
+    total.seconds += seconds
+    total.peak = std.num.max(total.peak, watts)
+}
+
+priv fn add_day(mut days: Vec<EnergyDay>, date: str, source: u64, wh: f64) {
+    if date.is_empty() { return }
+    let n = days.len()
+    let index = n
+    for j in 0u64..n {
+        if days[n - 1 - j].date == date { index = n - 1 - j; break }
+    }
+    if index == n {
+        if n == 30 {
+            let keep: Vec<EnergyDay> = []
+            for i in 1u64..n { keep.push(days[i].clone()) }
+            days = move keep
+            index -= 1
+        }
+        days.push(EnergyDay { date: date.clone() })
+    }
+    if source == 1 { days[index].wall = std.num.max(0.0, days[index].wall) + wh }
+    if source == 2 { days[index].battery = std.num.max(0.0, days[index].battery) + wh }
+    if source == 3 { days[index].estimate = std.num.max(0.0, days[index].estimate) + wh }
+}
+
+priv fn reset_energy(mut e: EnergyTracker) {
+    e.session = [EnergyTotal {}, EnergyTotal {}, EnergyTotal {}, EnergyTotal {}]
+    e.connected = false
+    e.history.clear()
+}
+
+// The trapezoid between two adjacent samples accounts for irregular refreshes.
+// A first reading or a change of source/coverage has no known duration.
+priv fn energy_sample(mut e: EnergyTracker, reading: PowerReading, now: u64, max_gap: u64, day: str) {
+    let prev = e.current
+    let source = reading.source
+    let same = source != 0 && prev.source == source && prev.cpu_model == reading.cpu_model &&
+        (prev.gpu_w >= 0.0) == (reading.gpu_w >= 0.0)
+    let contiguous = e.connected && same && now > e.previous_ns && now - e.previous_ns <= max_gap
+    if !contiguous { e.history.clear() }
+    let seconds = if contiguous { (now - e.previous_ns).to_f64() / 1000000000.0 } else { 0.0 }
+    e.previous_ns = now
+    e.current = reading
+    e.connected = source != 0
+    if source == 0 { return }
+    let wh = (prev.watts + reading.watts) * seconds / 7200.0
+    accumulate(mut e.session[source], wh, seconds, reading.watts)
+    accumulate(mut e.lifetime[source], wh, seconds, reading.watts)
+    if contiguous {
+        add_day(mut e.days, day, source, wh)
+        e.dirty = true
+    }
+    let n = e.history.len()
+    if n == 60 {
+        for i in 1u64..n { e.history[i - 1] = e.history[i] }
+        e.history[n - 1] = reading.watts.to_f32()
+    } else {
+        e.history.push(reading.watts.to_f32())
+    }
+}

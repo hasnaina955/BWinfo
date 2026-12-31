@@ -1,0 +1,104 @@
+namespace bwinfo
+
+test "energy integrates elapsed time, keeps sources separate and resets only the session" {
+    let e = EnergyTracker {}
+    let mw = PowerReading { source: 1, watts: 1000.0 }
+    let zero = PowerReading { source: 1, watts: 0.0 }
+    let hour = 3600000000000u64
+    energy_sample(mut e, mw, 0, hour, "2026-01-01")
+    assert tracked_energy(e.session[1]) == "—"
+    energy_sample(mut e, mw, hour, hour, "2026-01-01")
+    assert power_units(e.session[1].wh) == "1.000000 kWh"
+    energy_sample(mut e, zero, hour + hour / 2, hour, "2026-01-02")
+    assert e.session[1].wh == 1250.0 && e.session[1].seconds == 5400.0
+    assert e.days.len() == 2 && e.days[1].wall == 250.0 && e.days[1].estimate < 0.0
+    let est = PowerReading { source: 3, watts: 100.0 }
+    energy_sample(mut e, est, hour * 2, hour, "2026-01-02")
+    assert e.session[3].seconds == 0.0 && e.history.len() == 1
+    energy_sample(mut e, est, hour * 3, hour, "2026-01-02")
+    assert e.session[3].wh == 100.0 && e.days[1].estimate == 100.0
+    reset_energy(mut e)
+    assert e.session[1].wh == 0.0 && e.lifetime[1].wh == 1250.0 && e.lifetime[3].wh == 100.0
+    assert !e.connected && e.history.is_empty()
+}
+
+test "no integration across missing samples, gaps, rollback, pause, or coverage changes" {
+    let s = dashboard_state(empty_hw_report(), 6, false)
+    let w = PowerReading { source: 3, watts: 180.0 }
+    let step = 1000000000u64
+    energy_sample(mut s.energy, w, step, step, "")
+    energy_sample(mut s.energy, w, 0, step, "")
+    energy_sample(mut s.energy, w, step * 3, step, "")
+    energy_sample(mut s.energy, PowerReading {}, step * 4, step, "")
+    energy_sample(mut s.energy, w, step * 5, step, "")
+    handle_ui(mut s, .ToggleAuto)
+    handle_ui(mut s, .ToggleAuto)
+    energy_sample(mut s.energy, w, step * 6, step, "")
+    let gpu = PowerReading { source: 3, watts: 200.0, gpu_w: 20.0 }
+    energy_sample(mut s.energy, gpu, step * 7, step, "")
+    assert s.energy.session[3].seconds == 0.0 && s.energy.history.len() == 1
+    for i in 8u64..108u64 { energy_sample(mut s.energy, gpu, step * i, step, "") }
+    assert s.energy.session[3].seconds == 100.0 && s.energy.history.len() == 60
+    assert power_units(s.energy.session[3].wh) == "0.005556 kWh"
+}
+
+test "energy history survives a restart and malformed history remains untouched" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let path = "/energy.json"
+        let a = EnergyTracker {}
+        load_energy(mut a, path)
+        assert a.saving
+        let w = PowerReading { source: 1, watts: 360.0 }
+        energy_sample(mut a, w, 0, 1000000000, "2026-04-30")
+        energy_sample(mut a, w, 1000000000, 1000000000, "2026-04-30")
+        save_energy(mut a)
+        let b = EnergyTracker {}
+        load_energy(mut b, path)
+        assert b.saving && b.days.len() == 1
+        assert b.session[1].seconds == 0.0 && b.lifetime[1].seconds == 1.0 && !b.connected
+        assert power_units(b.lifetime[1].wh) == "0.000100 kWh"
+        write_mock(path, "broken")?
+        let c = EnergyTracker {}
+        load_energy(mut c, path)
+        assert !c.saving && read_trimmed(path) == "broken"
+    }
+}
+
+test "meter input rejects stale, future, malformed and missing readings" {
+    provide { std.sys.MemFs } {
+        let path = "/meter"
+        write_mock(path, "123.5")?
+        let stamp = std.sys.Fs.stat(path)?.modified
+        assert meter_reading(path, stamp).watts == 123.5
+        assert meter_reading(path, std.time.add(stamp, std.time.seconds(11))?).source == 0
+        assert meter_reading(path, std.time.add(stamp, std.time.seconds(-1))?).source == 0
+        write_mock(path, "12 volts")?
+        assert meter_reading(path, stamp).source == 0 && meter_reading("/missing", stamp).source == 0
+    }
+}
+
+test "daily retention and power command routing" {
+    let days: Vec<EnergyDay> = []
+    for i in 1u64..32u64 { add_day(mut days, "day$i", 1, 1.0) }
+    assert days.len() == 30 && days[0].date == "day2"
+    assert parse_args(["--ui", "--tab", "6"]).error.is_empty()
+    assert !parse_args(["--ui", "--tab", "7"]).error.is_empty()
+    assert !parse_args(["--energy", "--json"]).error.is_empty()
+    let cfg = parse_args(["--energy", "--watch", "500", "--count", "2"])
+    assert cfg.mode == .Energy && cfg.error.is_empty() && cli_probe_plan(cfg).cpu_metrics
+}
+
+test "power replay integrates recorded timestamps and rewinds independently of the host clock" {
+    let cfg = parse_args(["--ndjson"])
+    let r = empty_hw_report()
+    r.sensors = [SensorInfo { name: "meter", kind: "wall-power", label: "AC input", value: "360 W" }]
+    let rows: Vec<str> = [
+        monitor_output(r, cfg, 1, "2026-03-04T01:02:03Z", []),
+        monitor_output(r, cfg, 2, "2026-03-04T01:02:05.5Z", []),
+        monitor_output(r, cfg, 3, "2026-03-04T02:00:00Z", []),
+    ]
+    let state = dashboard_state(empty_hw_report(), 6, false)
+    for i in 0u64..3u64 { assert replay_sample(mut state, rows, i) }
+    assert state.energy.session[1].wh == 0.25 && !state.energy.saving
+    assert replay_sample(mut state, rows, 0) && state.energy.session[1].wh == 0.0
+}

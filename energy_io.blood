@@ -1,0 +1,99 @@
+namespace bwinfo
+
+priv fn power_setting(key: str, fallback: f64, low: f64, high: f64) -> f64 needs { std.sys.Env } {
+    let .Some(value) = std.sys.Env.var(key) else { return fallback }
+    let .Some(n) = (try std.num.parse_f64(value)).ok() else { return fallback }
+    if n >= low && n <= high { n } else { fallback }
+}
+
+priv fn configure_energy(mut e: EnergyTracker) needs { std.sys.Env } {
+    e.meter_path = std.sys.Env.var("BWINFO_WATTS_FILE") ?? ""
+    e.meter = !e.meter_path.is_empty()
+    let load = power_setting("BWINFO_CPU_LOAD_W", 85.0, 1.0, 2000.0)
+    e.settings = PowerSettings {
+        idle_w: power_setting("BWINFO_CPU_IDLE_W", std.num.min(12.0, load), 0.0, load),
+        load_w: load,
+        other_w: power_setting("BWINFO_OTHER_W", 35.0, 0.0, 2000.0),
+        efficiency: power_setting("BWINFO_PSU_EFFICIENCY", 0.85, 0.1, 1.0),
+    }
+}
+
+priv fn meter_reading(path: str, wall: std.time.Timestamp) -> PowerReading needs { std.sys.Fs } {
+    let .Some(info) = (try std.sys.Fs.stat(path)).ok() else { return PowerReading {} }
+    let age = std.time.between(info.modified, wall)
+    if info.kind != .File || info.len > 64 || age < std.time.seconds(0) || age > std.time.seconds(10) {
+        return PowerReading {}
+    }
+    let .Some(w) = (try std.num.parse_f64(read_trimmed(path))).ok() else { return PowerReading {} }
+    if w >= 0.0 && w <= 20000.0 { PowerReading { source: 1, watts: w } } else { PowerReading {} }
+}
+
+priv fn live_energy(mut e: EnergyTracker, report: HwReport, interval_ms: u64) needs { std.sys.Clock, std.sys.Fs } {
+    let wall = std.sys.Clock.wall()
+    let now = std.sys.Clock.now()
+    let reading = if e.meter { meter_reading(e.meter_path, wall) } else { choose_power(report, e.settings) }
+    let day = if e.saving {
+        let offset = (try std.sys.Clock.zone_offset(wall)).ok() ?? 0
+        std.time.format_date(std.time.at_offset(wall, offset).date)
+    } else { "" }
+    energy_sample(mut e, reading, now, std.num.max(2000u64, interval_ms * 3) * 1000000, day)
+    if e.saving && now >= e.saved_ns && now - e.saved_ns >= 30000000000 { save_energy(mut e) }
+}
+
+priv fn energy_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    let dir = std.sys.Env.var("BWINFO_ENERGY_DIR") ?? ""
+    if dir == "off" { return "" }
+    if dir.is_empty() {
+        if std.os.target() is .Windows {
+            let .Some(base) = std.sys.Env.var("LOCALAPPDATA") else { return "" }
+            if base.is_empty() { return "" }
+            dir = std.path.join(base, "BWinfo")
+        } else {
+            let base = std.sys.Env.var("XDG_STATE_HOME") ?? ""
+            if base.is_empty() {
+                let .Some(home) = std.sys.Env.var("HOME") else { return "" }
+                if home.is_empty() { return "" }
+                base = "$home/.local/state"
+            }
+            dir = "$base/bwinfo"
+        }
+    }
+    if (try std.sys.Fs.make_dir_all(dir)).is_err() { return "" }
+    std.path.join(dir, "energy.json")
+}
+
+priv fn valid_total(t: EnergyTotal) -> bool {
+    t.wh >= 0.0 && t.wh < 1.0e13 && t.seconds >= 0.0 && t.seconds < 1.0e12 && t.peak >= -1.0 && t.peak <= 20000.0
+}
+
+priv fn load_energy(mut e: EnergyTracker, path: str) needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(exists) = (try std.sys.Fs.exists(path)).ok() else { return }
+    if exists {
+        let .Some(meta) = (try std.sys.Fs.stat(path)).ok() else { return }
+        if meta.kind != .File || meta.len > 65536 { return }
+        let .Some(file) = (try std.json.decode<EnergyFile>(read_trimmed(path))).ok() else { return }
+        if file.version != 1 || file.days.len() > 30 ||
+            !valid_total(file.wall) || !valid_total(file.battery) || !valid_total(file.estimate) { return }
+        for d in file.days {
+            if d.date.len() != 10 || (try std.time.parse_rfc3339("${d.date}T00:00:00Z")).is_err() { return }
+            for x in [d.wall, d.battery, d.estimate] {
+                if !(x == -1.0 || (x >= 0.0 && x < 1.0e13)) { return }
+            }
+        }
+        e.lifetime = [EnergyTotal {}, file.wall, file.battery, file.estimate]
+        e.days = move file.days
+    }
+    e.saving = true
+    e.path = path.clone()
+    e.saved_ns = std.sys.Clock.now()
+}
+
+priv fn save_energy(mut e: EnergyTracker) needs { std.sys.Fs, std.sys.Clock } {
+    if !e.saving || !e.dirty { return }
+    let data = std.json.encode(EnergyFile {
+        version: 1, wall: e.lifetime[1], battery: e.lifetime[2], estimate: e.lifetime[3], days: e.days.clone(),
+    })
+    if (try std.sys.Fs.write_atomic(e.path, data)).is_err() { e.saving = false; return }
+    e.dirty = false
+    e.saved_ns = std.sys.Clock.now()
+}

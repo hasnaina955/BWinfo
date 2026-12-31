@@ -1,0 +1,39 @@
+namespace bwinfo
+
+priv fn draw_power_days(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
+    if s.energy.days.is_empty() { return }
+    let card = panel_style(mut v, p, false, 18.0)
+    let title = label_style(mut v, 15.0, ui.FACE_SEMIBOLD, p.text)
+    let caption = label_style(mut v, 12.0, ui.FACE_MEDIUM, p.muted)
+    let value = label_style(mut v, 12.0, ui.FACE_MONO, p.text)
+    v.col("days", ui.Box { gap: 10.0, style: card }) { mut v =>
+        v.row("heading", ui.Box { align: .Center }) { mut v =>
+            v.text("title", "Daily consumption", title)
+            v.spacer("space", .Fill, .Hug)
+            v.text("note", "Last 30 tracked days", caption)
+        }
+        hairline_h(mut v, "rule", p)
+        let n = s.energy.days.len()
+        for i in 0u64..(n + 1) {
+            v.row_ix(i, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                if i == 0 {
+                    v.text("date", "Date", caption)
+                } else {
+                    v.text("date", s.energy.days[n - i].date, value)
+                }
+                v.spacer("space", .Fill, .Hug)
+                for j in 1u64..4u64 {
+                    v.row_ix(j, ui.Box { w: .Fixed(144.0), justify: .Center }) { mut v =>
+                        if i == 0 {
+                            v.text("label", power_source(j), caption)
+                        } else {
+                            let day = s.energy.days[n - i]
+                            let wh = if j == 1 { day.wall } else if j == 2 { day.battery } else { day.estimate }
+                            v.text("total", power_units(wh), value)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

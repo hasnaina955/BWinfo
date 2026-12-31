@@ -1,7 +1,7 @@
 namespace bwinfo
 
 @derive(Copy, Eq)
-priv enum OutputMode { Text, Json, Xml, Csv, Ndjson, Html, Diff }
+priv enum OutputMode { Text, Json, Xml, Csv, Ndjson, Html, Diff, Energy }
 
 priv struct CliConfig {
     opts: RenderOptions,
@@ -57,17 +57,18 @@ priv fn parse_args(args: Vec<str>) -> CliConfig {
             i += 1
             value = args[i].clone()
         }
-        if a == "--xml" || a == "--json" || a == "--csv" || a == "--ndjson" || a == "--html" || a == "--diff" {
+        if a == "--xml" || a == "--json" || a == "--csv" || a == "--ndjson" || a == "--html" || a == "--diff" || a == "--energy" {
             let mode: OutputMode = match a {
                 "--json" => .Json,
                 "--xml" => .Xml,
                 "--csv" => .Csv,
                 "--ndjson" => .Ndjson,
                 "--html" => .Html,
+                "--energy" => .Energy,
                 _ => .Diff,
             }
             if cfg.mode != .Text && cfg.mode != mode {
-                cfg.error = "choose one of --json, --xml, --csv, --ndjson, --html or --diff"
+                cfg.error = "choose one of --json, --xml, --csv, --ndjson, --html, --energy or --diff"
                 break
             }
             cfg.mode = mode
@@ -140,8 +141,8 @@ priv fn parse_args(args: Vec<str>) -> CliConfig {
                     }
                 }
                 "--tab" => {
-                    cfg.start_tab = (try std.num.parse_u64(value)).ok() ?? 6
-                    if cfg.start_tab > 5 { cfg.error = "--tab expects 0..5" }
+                    cfg.start_tab = (try std.num.parse_u64(value)).ok() ?? 7
+                    if cfg.start_tab > 6 { cfg.error = "--tab expects 0..6" }
                 }
                 _ => {
                     if a.starts_with("--root=") {
@@ -204,7 +205,8 @@ OUTPUT:
       --cli              Force CLI mode
       --light            Start the UI in light theme
       --tab N            Start at 0 Overview, 1 Sensors, 2 Storage & Net,
-                         3 PCI & USB, 4 System or 5 Alerts
+                         3 PCI & USB, 4 System, 5 Alerts or 6 Power
+      --energy           Live watts and session kWh by source (use with --watch)
       --screenshot PATH  Render one frame offscreen to PNG and exit
       --no-color         Disable ANSI color output
       --color            Force ANSI color output (overrides NO_COLOR)
@@ -265,6 +267,15 @@ priv fn cli_probe_plan(cfg: CliConfig) -> ProbePlan {
     }
     // Alerts can depend on readings outside the requested output sections.
     let opts = cfg.opts
+    if cfg.mode == .Energy {
+        opts.show_power = true
+        opts.show_sensors = true
+        opts.show_sys = false
+        opts.show_pci = false
+        opts.show_usb = false
+        opts.show_net = false
+        opts.show_disk = false
+    }
     opts.show_mem = opts.show_mem || cfg.memory_limit > 0
     opts.show_sensors = opts.show_sensors || cfg.temp_limit > 0 || !cfg.rules.is_empty()
     let csv = cfg.mode == .Csv

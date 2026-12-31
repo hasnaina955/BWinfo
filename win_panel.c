@@ -13,12 +13,12 @@ typedef struct { wchar_t *cell[5]; } SensorRow;
 static const UINT TRAY_MSG = WM_APP + 25;
 static struct {
     HWND window, header, text, table, status, buttons[11];
-    HWND filter, results;
+    HWND filter, filter_label, results;
     wchar_t *data;
     SensorRow *rows;
     int length, count;
     HFONT body_font, heading_font, ui_font;
-    HBRUSH surface;
+    HBRUSH surface, field;
     NOTIFYICONDATAW icon;
     UINT taskbar_created;
     int action;
@@ -28,18 +28,19 @@ static struct {
 
 static void layout_panel(int width, int height) {
     if (!panel.table) return;
-    int row = panel.bundled ? 136 : 100;
-    MoveWindow(panel.header, 20, 13, width-40, 34, TRUE);
-    MoveWindow(panel.status, 20, 56, width-260, 26, TRUE);
-    MoveWindow(panel.buttons[HELPER], width-224, 48, 204, 34, TRUE);
+    int row = panel.bundled ? 160 : 124;
+    MoveWindow(panel.header, 20, 10, width-40, 56, TRUE);
+    MoveWindow(panel.status, 20, 80, width-260, 26, TRUE);
+    MoveWindow(panel.buttons[HELPER], width-224, 72, 204, 34, TRUE);
     int step = (width-32)/7;
     for (int i=0; i<7; i++)
         MoveWindow(panel.buttons[PAUSE+i], 20+i*step, row-44, step-8, 32, TRUE);
     MoveWindow(panel.text, 20, row, width-40, height-row-18, TRUE);
-    MoveWindow(panel.filter, 24, row+4, width-268, 26, TRUE);
-    MoveWindow(panel.results, width-232, row+4, 209, 26, TRUE);
+    MoveWindow(panel.filter_label, 22, row+4, 96, 24, TRUE);
+    MoveWindow(panel.filter, 118, row+1, width-370, 26, TRUE);
+    MoveWindow(panel.results, width-244, row+4, 221, 24, TRUE);
     MoveWindow(panel.table, 20, row+36, width-40, height-row-54, TRUE);
-    int stat = width >= 940 ? 112 : 88, current = width >= 940 ? 190 : 152;
+    int stat = width >= 940 ? 112 : 82, current = width >= 940 ? 190 : 180;
     ListView_SetColumnWidth(panel.table, 0, width-44-GetSystemMetrics(SM_CXVSCROLL)-3*stat-current);
     ListView_SetColumnWidth(panel.table, 1, current);
     for (int i=2; i<5; i++) ListView_SetColumnWidth(panel.table, i, stat);
@@ -172,9 +173,13 @@ static LRESULT CALLBACK panel_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_NOTIFY:
         if (((NMHDR *)lp)->hwndFrom == panel.table && ((NMHDR *)lp)->code == LVN_GETDISPINFOW) {
             LVITEMW *item = &((NMLVDISPINFOW *)lp)->item;
-            if (item->mask & LVIF_TEXT)
-                item->pszText = (unsigned)item->iItem < (unsigned)panel.count && (unsigned)item->iSubItem < 5
+            if ((item->mask & LVIF_TEXT) && item->pszText && item->cchTextMax > 0) {
+                const wchar_t *value = (unsigned)item->iItem < (unsigned)panel.count && (unsigned)item->iSubItem < 5
                     ? panel.rows[item->iItem].cell[item->iSubItem] : L"";
+                // The next sample can replace our entire snapshot before a
+                // delayed paint or label tip. Give the control its own copy.
+                lstrcpynW(item->pszText, value, item->cchTextMax);
+            }
             return 0;
         }
         if (((NMHDR *)lp)->code == LVN_ODFINDITEMW) return -1;
@@ -201,6 +206,11 @@ static LRESULT CALLBACK panel_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_CTLCOLORSTATIC:
     case WM_CTLCOLOREDIT:
+        if ((HWND)lp == panel.filter) {
+            SetBkColor((HDC)wp, RGB(36,36,46));
+            SetTextColor((HDC)wp, RGB(247,247,250));
+            return (LRESULT)panel.field;
+        }
         SetBkColor((HDC)wp, RGB(16,16,21));
         SetTextColor((HDC)wp, (HWND)lp == panel.header ? RGB(255,98,86) : RGB(232,231,238));
         return (LRESULT)panel.surface;
@@ -218,6 +228,7 @@ void bwinfo_win_panel_close(void) {
     if (panel.heading_font) DeleteObject(panel.heading_font);
     if (panel.ui_font) DeleteObject(panel.ui_font);
     if (panel.surface) DeleteObject(panel.surface);
+    if (panel.field) DeleteObject(panel.field);
     ZeroMemory(&panel, sizeof(panel));
 }
 
@@ -226,6 +237,7 @@ uint64_t bwinfo_win_panel_open(uint64_t hidden) {
     INITCOMMONCONTROLSEX common = {sizeof(common), ICC_LISTVIEW_CLASSES};
     if (!InitCommonControlsEx(&common)) return 0;
     panel.surface = CreateSolidBrush(RGB(16,16,21));
+    panel.field = CreateSolidBrush(RGB(36,36,46));
     WNDCLASSW wc = {0};
     wc.lpfnWndProc = panel_proc;
     wc.lpszClassName = L"BWinfoMonitor";
@@ -240,7 +252,7 @@ uint64_t bwinfo_win_panel_open(uint64_t hidden) {
         1000, 664, NULL, NULL, h, NULL);
     if (!panel.window) goto fail;
     panel.body_font = CreateFontW(-16,0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,FIXED_PITCH,L"Consolas");
-    panel.heading_font = CreateFontW(-23,0,0,0,FW_SEMIBOLD,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
+    panel.heading_font = CreateFontW(-19,0,0,0,FW_SEMIBOLD,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
     panel.ui_font = CreateFontW(-16,0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
     panel.header = CreateWindowExW(0,L"STATIC",L"BWinfo",WS_VISIBLE|WS_CHILD|SS_NOPREFIX,
         20,14,930,36,panel.window,NULL,h,NULL);
@@ -252,14 +264,17 @@ uint64_t bwinfo_win_panel_open(uint64_t hidden) {
         0,0,0,0,panel.window,(HMENU)(INT_PTR)HELPER,h,NULL);
     panel.filter = CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_TABSTOP|ES_AUTOHSCROLL,
         0,0,0,0,panel.window,(HMENU)(INT_PTR)FILTER,h,NULL);
+    panel.filter_label = CreateWindowExW(0,L"STATIC",L"Find sensor",WS_CHILD|SS_NOPREFIX,0,0,0,0,panel.window,NULL,h,NULL);
     panel.results = CreateWindowExW(0,L"STATIC",L"",WS_CHILD|SS_RIGHT|SS_NOPREFIX,0,0,0,0,panel.window,NULL,h,NULL);
     panel.table = CreateWindowExW(0,WC_LISTVIEWW,L"Sensors",WS_CHILD|WS_TABSTOP|LVS_REPORT|LVS_OWNERDATA|LVS_SHOWSELALWAYS|LVS_NOSORTHEADER,
         0,0,0,0,panel.window,NULL,h,NULL);
-    if (!panel.filter || !panel.results || !panel.text || !panel.header || !panel.table || !panel.status || !panel.buttons[HELPER]) goto fail;
+    if (!panel.filter || !panel.filter_label || !panel.results || !panel.text || !panel.header || !panel.table || !panel.status || !panel.buttons[HELPER]) goto fail;
     SendMessageW(panel.filter, EM_SETLIMITTEXT, 120, 0);
     SendMessageW(panel.filter, WM_SETFONT, (WPARAM)panel.ui_font, FALSE);
+    SendMessageW(panel.filter_label, WM_SETFONT, (WPARAM)panel.ui_font, FALSE);
+    SendMessageW(panel.filter, EM_SETMARGINS, EC_LEFTMARGIN|EC_RIGHTMARGIN, MAKELPARAM(7,7));
     SendMessageW(panel.results, WM_SETFONT, (WPARAM)panel.ui_font, FALSE);
-    SendMessageW(panel.filter, EM_SETCUEBANNER, TRUE, (LPARAM)L"Find a sensor, type or source");
+    SendMessageW(panel.filter, EM_SETCUEBANNER, TRUE, (LPARAM)L"Label, type or source");
     SendMessageW(panel.table, CCM_SETUNICODEFORMAT, TRUE, 0);
     SetWindowSubclass(panel.table, table_proc, 1, 0);
     SendMessageW(panel.text, EM_SETLIMITTEXT, 16*1024*1024, 0);
@@ -409,6 +424,7 @@ void bwinfo_win_panel_show(const uint8_t *title, size_t title_len, const uint8_t
         if (table && valid) {
             if (!panel.showing_table) {
                 ShowWindow(panel.text, SW_HIDE);
+                ShowWindow(panel.filter_label, SW_SHOWNA);
                 ShowWindow(panel.filter, SW_SHOWNA);
                 ShowWindow(panel.results, SW_SHOWNA);
                 ShowWindow(panel.table, SW_SHOWNA);
@@ -418,6 +434,7 @@ void bwinfo_win_panel_show(const uint8_t *title, size_t title_len, const uint8_t
         }
         if (panel.showing_table) {
             ShowWindow(panel.table, SW_HIDE);
+            ShowWindow(panel.filter_label, SW_HIDE);
             ShowWindow(panel.filter, SW_HIDE);
             ShowWindow(panel.results, SW_HIDE);
             panel.showing_table = FALSE;

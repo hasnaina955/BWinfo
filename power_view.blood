@@ -1,0 +1,234 @@
+namespace bwinfo
+
+priv fn power_ink(source: u64, p: Pal) -> ui.Color {
+    match source {
+        1 => p.ok,
+        2 => p.link,
+        3 => p.warn,
+        _ => p.muted,
+    }
+}
+
+// A source must have a tracked interval before it has an energy total.
+// An interval at zero watts is a real measurement and stays visible.
+priv fn tracked_energy(total: EnergyTotal) -> str {
+    if total.seconds > 0.0 { power_units(total.wh) } else { "—" }
+}
+
+priv fn tracked_time(total: EnergyTotal) -> str {
+    if total.seconds <= 0.0 { "—" }
+    else if total.seconds < 1.0 { "<1s" }
+    else { format_uptime(total.seconds.to_u64()) }
+}
+
+priv fn power_metric(mut v: ui.View<UiMsg>, key: str, label: str, value: str, ink: ui.Color, p: Pal) {
+    let caption = label_style(mut v, 12.5, ui.FACE_MEDIUM, p.muted)
+    let size: f32 = if value.len() > 14u64 { 18.0 } else if v.width() < 1100.0 { 22.0 } else { 27.0 }
+    let number = label_style(mut v, size, ui.FACE_SEMIBOLD, ink)
+    v.col(key, ui.Box { gap: 5.0 }) { mut v =>
+        v.text("label", label, caption)
+        v.text("value", value, number)
+    }
+}
+
+priv fn power_trend(mut v: ui.View<UiMsg>, history: Vec<f32>, ink: ui.Color, p: Pal) {
+    let axis = label_style(mut v, 11.0, ui.FACE_MONO, p.muted)
+    if history.len() < 2u64 {
+        v.row("waiting", ui.Box { h: .Fixed(48.0), align: .Center }) { mut v =>
+            v.text("text", "The trend starts with the next reading.", axis)
+        }
+        return
+    }
+    // Plot the source's samples at equal spacing. Poll intervals can change.
+    let peak = series_max(history)
+    let step = if peak <= 25.0 { 5u64 } else if peak <= 150.0 { 25u64 } else { 100u64 }
+    let ceiling = (peak.to_u64() / step + 1u64) * step
+    let scaled = Vec.with_capacity<f32>(history.len())
+    for watts in history { scaled.push(watts / ceiling.to_f32()) }
+    let empty: Vec<f32> = []
+    let width = v.width() - RAIL_W - 48.0 - 36.0 - 70.0 - 12.0
+    let height: f32 = if v.width() < 1100.0 { 98.0 } else { 126.0 }
+    v.row("trend", ui.Box { h: .Fixed(height), gap: 8.0, align: .Center }) { mut v =>
+        v.col("axis", ui.Box { w: .Fixed(62.0), h: .Fill, justify: .SpaceBetween }) { mut v =>
+            v.text("high", "$ceiling W", axis)
+            v.text("mid", fmt_one_dec(ceiling.to_f32() / 2.0), axis)
+            v.text("low", "0", axis)
+        }
+        v.canvas("wave", ui.Size { w: width, h: height }) { mut c, _ =>
+            paint_waveform(mut c, width - 7.0, height, empty, scaled, ink, ink, p.hair_hi)
+        }
+    }
+}
+
+priv fn draw_power_now(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
+    let e = s.energy
+    let source = e.current.source
+    let ink = power_ink(source, p)
+    let card = panel_style(mut v, p, true, 18.0)
+    let title = label_style(mut v, 16.0, ui.FACE_SEMIBOLD, p.text)
+    let body = label_style(mut v, 13.0, ui.FACE_REGULAR, p.muted)
+    let meta = label_style(mut v, 11.5, ui.FACE_MONO, p.muted)
+    v.col("now", ui.Box { style: card, gap: 13.0 }) { mut v =>
+        if source == 0u64 {
+            v.text("status", "Power unavailable", title)
+            let detail = if e.meter { "No current reading from the configured wall meter." }
+                else { "No usable power or CPU load reading. Energy tracking is paused." }
+            v.text("reason", detail, body)
+        } else {
+            let session = e.session[source]
+            let avg = if session.seconds > 0.0 { session.wh * 3600.0 / session.seconds } else { -1.0 }
+            let count = e.history.len()
+            v.row("heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                dot(mut v, "source", ink, 8.0)
+                v.text("name", power_source(source), title)
+                v.spacer("space", .Fill, .Hug)
+                if count > 0u64 {
+                    v.text("span", if count == 1u64 { "1 sample" } else { "$count samples" }, meta)
+                }
+            }
+            v.row("metrics", ui.Box { gap: 16.0, align: .Center }) { mut v =>
+                power_metric(mut v, "watts", "Power draw", power_watts(e.current.watts), ink, p)
+                hairline_v(mut v, "a", p, 39.0)
+                power_metric(mut v, "session", "This session", tracked_energy(session), p.text, p)
+                hairline_v(mut v, "b", p, 39.0)
+                if e.saving {
+                    power_metric(mut v, "total", "Cumulative", tracked_energy(e.lifetime[source]), p.text, p)
+                } else {
+                    power_metric(mut v, "total", "Cumulative", "History off", p.muted, p)
+                }
+            }
+            power_trend(mut v, e.history, ink, p)
+            v.row("stats", ui.Box { justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("time", "Tracked  ${tracked_time(session)}", meta)
+                v.text("avg", "Average  ${power_watts(avg)}", meta)
+                v.text("peak", "Peak  ${power_watts(session.peak)}", meta)
+            }
+        }
+    }
+}
+
+priv fn draw_power_totals(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
+    let e = s.energy
+    let card = panel_style(mut v, p, false, 18.0)
+    let title = label_style(mut v, 15.0, ui.FACE_SEMIBOLD, p.text)
+    let label = label_style(mut v, 12.0, ui.FACE_MEDIUM, p.muted)
+    let value = label_style(mut v, 12.0, ui.FACE_MONO, p.text)
+    let name = label_style(mut v, 13.0, ui.FACE_MEDIUM, p.text)
+    v.col("totals", ui.Box { style: card, gap: 10.0 }) { mut v =>
+        v.row("heading", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            v.text("title", "Energy by source", title)
+            v.spacer("space", .Fill, .Hug)
+            if !e.saving { stamp(mut v, "disabled", "History off", p.warn, p.warn_soft) }
+            v.text("units", "1 unit = 1 kWh", label)
+        }
+        hairline_h(mut v, "rule", p)
+        for i in 0u64..4u64 {
+            v.row_ix(i, ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                v.row("source", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    if i == 0u64 {
+                        v.text("label", "Source", label)
+                    } else {
+                        dot(mut v, "key", power_ink(i, p), 7.0)
+                        v.text("name", power_source(i), name)
+                    }
+                }
+                v.row("session", ui.Box { w: .Fixed(140.0), justify: .Center }) { mut v =>
+                    if i == 0u64 { v.text("label", "This session", label) }
+                    else { v.text("value", tracked_energy(e.session[i]), value) }
+                }
+                if e.saving {
+                    v.row("lifetime", ui.Box { w: .Fixed(144.0), justify: .Center }) { mut v =>
+                        if i == 0u64 { v.text("label", "Cumulative", label) }
+                        else { v.text("value", tracked_energy(e.lifetime[i]), value) }
+                    }
+                }
+                v.row("time", ui.Box { w: .Fixed(142.0), justify: .Center }) { mut v =>
+                    if i == 0u64 { v.text("label", if e.saving { "Total tracked" } else { "Session tracked" }, label) }
+                    else if e.saving { v.text("value", tracked_time(e.lifetime[i]), value) }
+                    else { v.text("value", tracked_time(e.session[i]), value) }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_power_basis(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
+    let reading = s.energy.current
+    let settings = s.energy.settings
+    let card = panel_style(mut v, p, false, 18.0)
+    let title = label_style(mut v, 15.0, ui.FACE_SEMIBOLD, p.text)
+    let detail = label_style(mut v, 12.5, ui.FACE_REGULAR, p.muted)
+    v.col("basis", ui.Box { style: card, gap: 10.0 }) { mut v =>
+        if reading.source == 0u64 && s.energy.meter {
+            v.text("title", "Wall meter paused", title)
+            v.text("detail", "Waiting for a valid watt reading updated within the last 10 seconds.", detail)
+        } else if reading.source == 1u64 {
+            v.text("title", "Measured AC input", title)
+            v.text("detail", "The input reading already includes the power supply’s losses.", detail)
+        } else if reading.source == 2u64 {
+            v.text("title", "Battery discharge", title)
+            v.text("detail", "This measures energy drawn from the battery. Charging losses are excluded.", detail)
+        } else {
+            v.row("heading", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                v.text("title", "Estimate inputs", title)
+                v.spacer("space", .Fill, .Hug)
+                if reading.source == 3u64 && reading.cpu_model && provider_action(s.provider_state) == 1u64 {
+                    let button = action_style(mut v, p, false)
+                    v.button_box("helper", provider_button(s.provider_state), .Fixed(190.0), .Fixed(30.0), button, UiMsg.AdvancedSensors)
+                }
+            }
+            v.row("inputs", ui.Box { gap: 24.0 }) { mut v =>
+                v.col("parts", ui.Box { gap: 9.0 }) { mut v =>
+                    ledger_row(mut v, "cpu", if reading.cpu_model { "CPU from load" } else { "CPU package" }, power_watts(reading.cpu_w), p)
+                    ledger_row(mut v, "gpu", "GPU sensor", if reading.gpu_w < 0.0 { "Unavailable" } else { power_watts(reading.gpu_w) }, p)
+                }
+                v.col("assumptions", ui.Box { gap: 9.0 }) { mut v =>
+                    ledger_row(mut v, "other", "Other components", power_watts(settings.other_w), p)
+                    ledger_row(mut v, "psu", "PSU efficiency", "${tenths_text(settings.efficiency * 100.0)}%", p)
+                }
+            }
+            if reading.cpu_model {
+                v.text("model", "CPU model   ${power_watts(settings.idle_w)} idle   ·   ${power_watts(settings.load_w)} at full load", detail)
+            }
+            if reading.source == 3u64 && reading.gpu_w < 0.0 {
+                let warning = label_style(mut v, 12.5, ui.FACE_MEDIUM, p.warn)
+                v.text("warning", "GPU draw is missing. The estimate may be low.", warning)
+            }
+        }
+    }
+}
+
+priv fn draw_power(s: UiState, mut v: ui.View<UiMsg>, p: Pal) {
+    v.col("power", ui.Box { gap: 14.0 }) { mut v =>
+        draw_power_now(s, mut v, p)
+        draw_power_totals(s, mut v, p)
+        draw_power_basis(s, mut v, p)
+        draw_power_days(s, mut v, p)
+    }
+}
+
+test "power page distinguishes missing intervals from zero draw and renders both themes" {
+    let state = dashboard_state(empty_hw_report(), 6u64, false)
+    assert state.tab == 6u64
+    assert tracked_energy(state.energy.session[1]) == "—"
+    assert tracked_time(state.energy.session[1]) == "—"
+    state.energy.session[1].seconds = 0.5
+    assert tracked_energy(state.energy.session[1]) == power_units(0.0)
+    assert tracked_time(state.energy.session[1]) == "<1s"
+    let scene = ui.Scene.new<UiMsg>(960.0, 620.0)
+    let shell = ui.FakeShell {}
+    for i in 0u64..2u64 {
+        state.light = i == 1u64
+        state.energy.saving = state.light
+        state.energy.current = PowerReading {}
+        state.energy.history.clear()
+        scene.invalidate()
+        let missing = scene.step_with(state, mut shell, ui.OutlineText {}, draw_ui)
+        assert !(missing is ui.engine.FrameKind.Idle)
+        state.energy.current = PowerReading { watts: 60.0, source: 3, cpu_w: 16.0, cpu_model: true }
+        state.energy.history = [55.0, 60.0]
+        scene.invalidate()
+        let estimate = scene.step_with(state, mut shell, ui.OutlineText {}, draw_ui)
+        assert !(estimate is ui.engine.FrameKind.Idle)
+    }
+}

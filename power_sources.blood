@@ -1,0 +1,260 @@
+namespace bwinfo
+
+@derive(Copy)
+priv struct PowerSettings {
+    idle_w: f64 = 12.0,
+    load_w: f64 = 85.0,
+    other_w: f64 = 35.0,
+    efficiency: f64 = 0.85,
+}
+
+/// Sources: 0 unavailable, 1 AC input, 2 battery discharge, 3 estimated AC.
+/// Negative component values mean that no reading was available.
+@derive(Copy)
+priv struct PowerReading {
+    watts: f64 = -1.0,
+    source: u64 = 0,
+    cpu_w: f64 = -1.0,
+    gpu_w: f64 = -1.0,
+    cpu_model: bool = false,
+}
+
+// Parse the complete quantity so a voltage, power limit in %, energy in Wh
+// or milliwatt reading cannot be used as a watt reading.
+priv fn power_quantity(text: str, unit: str) -> Option<f64> {
+    let value = text.trim_view()
+    if !value.ends_with(unit) { return .None }
+    let number = value[0..value.len() - unit.len()].trim_view()
+    let .Some(n) = (try std.num.parse_f64(number)).ok() else { return .None }
+    if !std.f64.is_finite(n) || n < -20000.0 || n > 20000.0 { return .None }
+    .Some(n)
+}
+
+// Windows reports a signed charge rate. Linux power_now is positive in
+// either direction. Use the matching battery's status in both cases.
+priv fn discharging_watts(r: HwReport) -> f64 {
+    let offline = false
+    let active: Set<str> = Set.new()
+    for p in r.power {
+        if p.kind == "Battery" {
+            if p.status == "Charging" { return -1.0 }
+            if p.status == "Discharging" && !p.name.is_empty() {
+                let _ = active.insert(p.name.clone())
+            }
+        } else {
+            if p.status != "Offline" { return -1.0 }
+            offline = true
+        }
+    }
+    if active.len() == 0 { return -1.0 }
+    let total = 0.0
+    for s in r.sensors {
+        // Windows reports an aggregate battery status. A second pack has
+        // no matching per-device status, so BAT0 alone cannot represent it.
+        if s.kind == "battery-power" && s.name != "BAT0" && s.label == "${s.name} charge rate" { return -1.0 }
+        if s.kind != "battery-power" || !active.contains(s.name) { continue }
+        let .Some(rate) = power_quantity(s.value, "W") else { continue }
+        if s.label == "${s.name} charge rate" && offline && rate < 0.0 {
+            total -= rate
+        } else if s.label == "${s.name} draw" && rate > 0.0 {
+            total += rate
+        } else { continue }
+        let _ = active.remove(s.name)
+    }
+    // A partial multi-battery sample would understate whole-system draw.
+    if active.len() > 0 || total > 20000.0 { return -1.0 }
+    total
+}
+
+priv fn package_label(label: str) -> bool {
+    label == "Package" || label == "Package Power" || label == "CPU Package" ||
+        label == "CPU Package Power" || label == "CPU Package Power (SMU)"
+}
+
+priv fn package_priority(s: SensorInfo) -> u64 {
+    if s.kind == "cpu-power" {
+        if package_label(s.label) { return 3 }
+        // The Windows bridge prefixes channel names with provider and CPU.
+        for prefix in ["LHM CPU ", "OHM CPU ", "BWinfo CPU "] {
+            if s.label.starts_with(prefix) && package_label(s.label[prefix.len()..s.label.len()]) { return 3 }
+        }
+    }
+    if s.kind == "hwmon-power" && (s.label == "CPU Package" || s.label == "CPU Package Power" ||
+        s.label.ends_with(" CPU Package") || s.label.ends_with(" CPU Package Power")) { return 2 }
+    if s.kind == "hwinfo-power" && s.label.starts_with("CPU ") && package_label(s.label) { return 1 }
+    0
+}
+
+// Prefer one native GPU reading to an overlapping HWiNFO channel. Linux
+// exports both input and average for some chips. Never add both, power
+// limits, individual rails or CPU-integrated graphics domains.
+priv fn board_gpu_priority(s: SensorInfo) -> u64 {
+    let label = s.label
+    let board = label == "GPU Power" || label == "GPU Board Power" ||
+        label == "GPU Total Board Power" || label == "Total Graphics Power"
+    if s.kind == "hwinfo-power" && board { return 1 }
+    if s.kind != "gpu-power" { return 0 }
+    if board || label == "Board" || label == "GPU" { return 3 }
+    if s.name.ends_with("/power") && (s.name.starts_with("nv") || s.name.starts_with("gpu")) &&
+        label.ends_with(" Power") && !label.contains("Radeon(TM) Graphics") &&
+        !label.contains("Memory") && !label.contains("Core") && !label.contains("Limit") { return 3 }
+    for chip in ["amdgpu", "nvidia", "nouveau", "radeon"] {
+        if !label.starts_with("$chip ") { continue }
+        let channel = label[chip.len() + 1..label.len()]
+        if channel == "power1" || channel == "PPT" || channel == "Board" { return 3 }
+        if channel == "power1 average" || channel == "PPT average" || channel == "Board average" { return 2 }
+    }
+    0
+}
+
+/// Pick one source per sample. Direct AC and battery readings already
+/// include the components and never receive an efficiency correction.
+priv fn choose_power(r: HwReport, settings: PowerSettings) -> PowerReading {
+    let ac: f64 = -1.0
+    let load: f64 = -1.0
+    let cpu: f64 = -1.0
+    let gpu: f64 = -1.0
+    let cpu_rank = 0u64
+    let gpu_rank = 0u64
+    for s in r.sensors {
+        if s.kind == "cpu-load" && load < 0.0 {
+            let .Some(pct) = power_quantity(s.value, "%") else { continue }
+            if pct >= 0.0 && pct <= 100.0 { load = pct }
+            continue
+        }
+        if s.kind != "wall-power" && s.kind != "hwinfo-power" && s.kind != "cpu-power" &&
+            s.kind != "hwmon-power" && s.kind != "gpu-power" { continue }
+        let .Some(w) = power_quantity(s.value, "W") else { continue }
+        if w < 0.0 { continue }
+        if s.kind == "wall-power" { return PowerReading { watts: w, source: 1 } }
+        if s.kind == "hwinfo-power" && (s.label == "PSU Input Power" || s.label == "AC Input Power") {
+            if ac < 0.0 { ac = w }
+            continue
+        }
+        let rank = package_priority(s)
+        if rank > cpu_rank && w > 0.0 {
+            cpu_rank = rank
+            cpu = w
+        }
+        let graphics = board_gpu_priority(s)
+        if graphics > gpu_rank {
+            gpu_rank = graphics
+            gpu = w
+        }
+    }
+    if ac >= 0.0 { return PowerReading { watts: ac, source: 1 } }
+    let draw = discharging_watts(r)
+    if draw > 0.0 { return PowerReading { watts: draw, source: 2 } }
+    let model = cpu < 0.0
+    if model {
+        if load < 0.0 || settings.idle_w < 0.0 || settings.load_w < settings.idle_w { return PowerReading {} }
+        cpu = settings.idle_w + (settings.load_w - settings.idle_w) * load / 100.0
+    }
+    if settings.other_w < 0.0 || settings.efficiency <= 0.0 || settings.efficiency > 1.0 { return PowerReading {} }
+    let watts = (cpu + std.num.max(0.0, gpu) + settings.other_w) / settings.efficiency
+    if !std.f64.is_finite(watts) || watts > 20000.0 { return PowerReading {} }
+    PowerReading { watts, source: 3, cpu_w: cpu, gpu_w: gpu, cpu_model: model }
+}
+
+test "power selection keeps empty and incomplete hardware unavailable" {
+    let r = empty_hw_report()
+    let unavailable = choose_power(r, PowerSettings {})
+    assert unavailable.source == 0 && unavailable.watts == -1.0
+    r.sensors = [
+        SensorInfo { name: "gpu0/power", kind: "gpu-power", label: "GPU Power", value: "80 W" },
+        SensorInfo { name: "lhm", kind: "cpu-power", label: "LHM CPU Core #1 (SMU)", value: "7 W" },
+        SensorInfo { name: "h", kind: "hwinfo-power", label: "CPU Package Power Limit", value: "120 W" },
+        SensorInfo { name: "h2", kind: "hwinfo-power", label: "PSU Output Power", value: "180 W" },
+        SensorInfo { name: "h3", kind: "hwinfo-power", label: "GPU AC Input Power", value: "90 W" },
+        SensorInfo { name: "cpu0", kind: "cpu-core-load", label: "Logical CPU 0", value: "100%" },
+    ]
+    assert choose_power(r, PowerSettings {}).source == 0
+}
+
+test "explicit AC wins over exact HWiNFO input, discharge and components" {
+    let r = empty_hw_report()
+    r.power = [PowerInfo { name: "BAT0", kind: "Battery", status: "Discharging", capacity_pct: "" }]
+    r.sensors = [
+        SensorInfo { name: "cpu", kind: "cpu-load", label: "CPU Load", value: "70%" },
+        SensorInfo { name: "BAT0", kind: "battery-power", label: "BAT0 draw", value: "40 W" },
+        SensorInfo { name: "hwinfo/1", kind: "hwinfo-power", label: "PSU Input Power", value: "122.5 W" },
+    ]
+    let ac = choose_power(r, PowerSettings {})
+    assert ac.source == 1 && ac.watts == 122.5
+    r.sensors[2].label = "AC Input Power"
+    assert choose_power(r, PowerSettings {}).watts == 122.5
+    r.sensors.push(SensorInfo { name: "meter", kind: "wall-power", label: "Meter", value: "110 W" })
+    let wall = choose_power(r, PowerSettings {})
+    assert wall.source == 1 && wall.watts == 110.0
+    assert wall.cpu_w < 0.0 && wall.gpu_w < 0.0 && !wall.cpu_model
+}
+
+test "discharge requires the right battery, sign and supply state" {
+    let r = empty_hw_report()
+    r.power = [
+        PowerInfo { name: "AC", kind: "Mains", status: "Offline", capacity_pct: "" },
+        PowerInfo { name: "BAT0", kind: "Battery", status: "Discharging", capacity_pct: "" },
+    ]
+    r.sensors = [
+        SensorInfo { name: "BAT0", kind: "battery-power", label: "BAT0 charge rate", value: "-25.50 W" },
+        SensorInfo { name: "BAT0", kind: "battery-power", label: "BAT0 charge rate", value: "-25.50 W" },
+    ]
+    let battery = choose_power(r, PowerSettings {})
+    assert battery.source == 2 && battery.watts == 25.5
+    r.power[0].status = "Online"
+    assert choose_power(r, PowerSettings {}).source == 0
+    r.power[0].status = "Offline"
+    r.sensors = [SensorInfo { name: "BAT0", kind: "battery-power", label: "BAT0 charge rate", value: "30 W" }]
+    assert choose_power(r, PowerSettings {}).source == 0
+    r.sensors[0].label = "BAT0 draw"
+    assert choose_power(r, PowerSettings {}).watts == 30.0
+    r.power[1].status = "Charging"
+    assert choose_power(r, PowerSettings {}).source == 0
+    r.power[1].status = "Discharging"
+    r.power.push(PowerInfo { name: "BAT1", kind: "Battery", status: "Discharging", capacity_pct: "" })
+    assert choose_power(r, PowerSettings {}).source == 0
+    r.sensors.push(SensorInfo { name: "BAT1", kind: "battery-power", label: "BAT1 draw", value: "10 W" })
+    assert choose_power(r, PowerSettings {}).watts == 40.0
+}
+
+test "power estimate chooses a single package and a single GPU total" {
+    let r = empty_hw_report()
+    r.sensors = [
+        SensorInfo { name: "cpu", kind: "cpu-load", label: "CPU Load", value: "100%" },
+        SensorInfo { name: "hwinfo/1", kind: "hwinfo-power", label: "CPU Package Power", value: "52 W" },
+        SensorInfo { name: "lhm/amdcpu/0/power/0", kind: "cpu-power", label: "LHM CPU Package", value: "50 W" },
+        SensorInfo { name: "provider", kind: "cpu-power", label: "BWinfo CPU CPU Package", value: "51 W" },
+        SensorInfo { name: "h", kind: "hwinfo-power", label: "GPU Power", value: "85 W" },
+        SensorInfo { name: "gpu0/power", kind: "gpu-power", label: "GPU Memory Power", value: "8 W" },
+        SensorInfo { name: "hwmon1/power1_cap", kind: "watt-limit", label: "amdgpu power1 limit", value: "150 W" },
+        SensorInfo { name: "hwmon1/power1_average", kind: "gpu-power", label: "amdgpu power1 average", value: "79 W" },
+        SensorInfo { name: "hwmon1/power1", kind: "gpu-power", label: "amdgpu power1", value: "80 W" },
+    ]
+    let result = choose_power(r, PowerSettings { other_w: 30.0, efficiency: 0.8 })
+    assert result.source == 3 && !result.cpu_model
+    assert result.cpu_w == 50.0 && result.gpu_w == 80.0 && result.watts == 200.0
+}
+
+test "load estimate distinguishes a missing GPU from a reported zero" {
+    let r = empty_hw_report()
+    let settings = PowerSettings { idle_w: 10.0, load_w: 90.0, other_w: 20.0, efficiency: 1.0 }
+    r.sensors = [SensorInfo { name: "cpu", kind: "cpu-load", label: "CPU Load", value: "25.0%" }]
+    let estimate = choose_power(r, settings)
+    assert estimate.source == 3 && estimate.cpu_model && estimate.gpu_w == -1.0
+    assert estimate.cpu_w == 30.0 && estimate.watts == 50.0
+    r.sensors.push(SensorInfo { name: "nv0/power", kind: "gpu-power", label: "NVIDIA GPU Power", value: "0 W" })
+    assert choose_power(r, settings).gpu_w == 0.0
+    assert choose_power(r, PowerSettings { efficiency: 0.0 }).source == 0
+    for bad in ["101%", "-1%", "80", "80 W", "N/A", "NaN%"] {
+        r.sensors[0].value = bad.clone()
+        assert choose_power(r, settings).source == 0
+    }
+}
+
+test "invalid watts and mismatched units are rejected before selection" {
+    let r = empty_hw_report()
+    for invalid in ["-1 W", "42", "42 kW", "42 mW", "42 Wh", "42 W limit", "nan W", "inf W", "20001 W"] {
+        r.sensors = [SensorInfo { name: "meter", kind: "wall-power", label: "Meter", value: invalid.clone() }]
+        assert choose_power(r, PowerSettings {}).source == 0
+    }
+}

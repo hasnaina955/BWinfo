@@ -13,6 +13,7 @@ pub enum UiTab {
     PciUsb
     System
     Alerts
+    Power
 }
 
 @derive(Copy, Eq)
@@ -54,6 +55,7 @@ pub struct SensorStat {
 
 pub struct UiState {
     report: HwReport,
+    energy: EnergyTracker = EnergyTracker {},
     tab: u64 = 0u64,
     sensor_filter: u64 = 0u64,
     provider_state: u64 = 0,
@@ -636,6 +638,14 @@ priv fn glyph(mut v: ui.View<UiMsg>, index: u64, fg: ui.Color) {
                     line(mut c, pen, 16.0, x, 18.5, x)
                 }
             }
+            6 => {
+                line(mut c, pen, 11.5, 1.5, 3.5, 11.0)
+                line(mut c, pen, 3.5, 11.0, 9.0, 11.0)
+                line(mut c, pen, 9.0, 11.0, 8.5, 18.5)
+                line(mut c, pen, 8.5, 18.5, 16.5, 9.0)
+                line(mut c, pen, 16.5, 9.0, 11.0, 9.0)
+                line(mut c, pen, 11.0, 9.0, 11.5, 1.5)
+            }
             _ => {
                 line(mut c, pen, 10.0, 2.0, 1.5, 17.0)
                 line(mut c, pen, 1.5, 17.0, 18.5, 17.0)
@@ -684,7 +694,8 @@ priv fn draw_rail(s: UiState, mut v: ui.View<UiMsg>, p: Pal, theme: ui.tokens.Th
     let body = label_style(mut v, 13.0, ui.FACE_MEDIUM, p.muted)
     let button = action_style(mut v, p, false)
     let mark = v.style(ui.Style.plain().with_bg(hex(0xF04439u32, 1.0)).with_radius(9.0).with_corners(.Rounded))
-    v.col("rail", ui.Box { w: .Fixed(RAIL_W - 1.0), h: .Fill, style: bg, gap: 18.0 }) { mut v =>
+    let compact = v.height() < 720.0
+    v.col("rail", ui.Box { w: .Fixed(RAIL_W - 1.0), h: .Fill, style: bg, gap: if compact { 6.0 } else { 18.0 } }) { mut v =>
         v.row("brand", ui.Box { h: .Fixed(42.0), pad: ui.Insets.xy(7.0, 0.0), gap: 11.0, align: .Center }) { mut v =>
             v.stack("mark", ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), style: mark }) { mut v =>
                 v.canvas("pulse", ui.Size { w: 34.0, h: 34.0 }) { mut c, _ =>
@@ -704,6 +715,7 @@ priv fn draw_rail(s: UiState, mut v: ui.View<UiMsg>, p: Pal, theme: ui.tokens.Th
             v.spacer("pre", .Fill, .Fixed(2.0))
             rail_nav_item(mut v, s, p, 0u64)
             rail_nav_item(mut v, s, p, 1u64)
+            rail_nav_item(mut v, s, p, 6u64)
             rail_nav_item(mut v, s, p, 5u64)
             v.spacer("gap", .Fill, .Fixed(14.0))
             v.text("group2", "HARDWARE", small)
@@ -1503,6 +1515,7 @@ priv fn tab_title(tab: u64) -> str {
         2 => "Storage & Net",
         3 => "PCI & USB",
         4 => "System",
+        6 => "Power",
         _ => "Alerts",
     }
 }
@@ -1547,7 +1560,7 @@ priv fn draw_ui(s: UiState, mut v: ui.View<UiMsg>) {
         else { "${origin}${or_unknown(s.report.system.hostname)}  ·  ${or_unknown(s.report.system.os_name)}" }
     if replay { v.key(ui.KeyIn.Char { ch: 110u32 }, ui.Mods {}, UiMsg.StepRecording) }
     let max_len = ((v.width() - RAIL_W - 410.0) / 7.6).to_u64()
-    for i in 0u64..6u64 {
+    for i in 0u64..7u64 {
         v.key(ui.KeyIn.Char { ch: 49u32 + i.to_u32() }, ui.Mods {}, UiMsg.SelectTab { index: i })
     }
     v.key(ui.KeyIn.Char { ch: 114u32 }, ui.Mods {}, UiMsg.Refresh)
@@ -1578,6 +1591,7 @@ priv fn draw_ui(s: UiState, mut v: ui.View<UiMsg>) {
                         2 => draw_storage_net(s, mut v, p),
                         3 => draw_pci_usb(s, mut v, p),
                         4 => draw_system(s, mut v, p),
+                        6 => draw_power(s, mut v, p),
                         _ => draw_alerts(s, mut v, p),
                     }
                 }
@@ -1618,7 +1632,7 @@ priv fn handle_ui(mut s: UiState, msg: UiMsg) {
         .SelectTab { index } => { s.tab = index }
         .SelectSensorFilter { filter } => { s.sensor_filter = filter }
         .AdvancedSensors => { s.provider_action = provider_action(s.provider_state) }
-        .ToggleAuto => { s.auto_refresh = !s.auto_refresh }
+        .ToggleAuto => { s.auto_refresh = !s.auto_refresh; s.energy.connected = false }
         .ToggleLight => { s.light = !s.light }
         .Refresh => { s.refresh_count += 1u64 }
         .StepRecording => {
@@ -1638,6 +1652,7 @@ priv fn handle_ui(mut s: UiState, msg: UiMsg) {
             }
         }
         .ResetSession => {
+            reset_energy(mut s.energy)
             s.cpu_hist.clear()
             s.mem_hist.clear()
             s.gpu_hist.clear()
@@ -1692,12 +1707,27 @@ priv fn finish_inventory(mut s: UiState, move report: HwReport) {
 priv fn dashboard_state(move report: HwReport, tab: u64, light: bool) -> UiState {
     UiState {
         report: move report,
-        tab: if tab <= 5u64 { tab } else { 0u64 },
+        tab: if tab <= 6u64 { tab } else { 0u64 },
         light, cpu_hist: [], mem_hist: [], gpu_hist: [], pinned: Set.new(), sensor_stats: Map.new(),
     }
 }
 
 pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, ui.WindowHost, WinProbe } {
+    // Only a live instance owning the history lock may commit energy totals.
+    if opts.root.is_empty() && opts.replay.is_empty() && opts.screenshot_path.is_empty() {
+        let path = energy_path()
+        if !path.is_empty() {
+            let guard = std.sys.Fs.try_lock_path(path) ?? .None
+            if move guard is .Some(lock) {
+                defer std.sys.Fs.Lock.release(move lock)
+                return run_dashboard(opts, path)
+            }
+        }
+    }
+    run_dashboard(opts, "")
+}
+
+priv fn run_dashboard(opts: UiOptions, energy_file: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, ui.WindowHost, WinProbe } {
     let replay = !opts.replay.is_empty()
     if opts.panel && !(std.os.target() is .Windows) { return write_cli_error("--panel and --tray require Windows") }
     let rows: Vec<str> = if replay { load_recording(opts.replay) } else { [] }
@@ -1719,6 +1749,9 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
     defer { if starting { WinProbe.close_inventory() } }
     let init_theme = active_theme(opts.start_light)
     let state = dashboard_state(move initial, opts.start_tab, opts.start_light)
+    if !replay && opts.root.is_empty() && !screenshot { configure_energy(mut state.energy) }
+    if !energy_file.is_empty() { load_energy(mut state.energy, energy_file) }
+    defer save_energy(mut state.energy)
     state.starting = starting
     let mode = if screenshot { ui.SurfaceMode.Headless {} } else { ui.SurfaceMode.Standard {} }
     state.overlay = opts.overlay
@@ -1759,6 +1792,7 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
         record_readings(mut state)
     }
 
+    if !starting && !replay { live_energy(mut state.energy, state.report, state.interval_ms) }
     defer sh.close()
     if opts.overlay {
         let _ = sh.set_window_level(.Floating)
@@ -1774,7 +1808,7 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
     let signal = interactive
     let first_data = interactive
     loop {
-        if interactive && !opts.overlay && (state.tab == 1 || state.provider_action != 0) {
+        if interactive && !opts.overlay && (state.tab == 1 || state.tab == 6 || state.provider_action != 0) {
             let status = WinProbe.helper(state.provider_action)
             state.provider_action = 0
             if status != state.provider_state {
@@ -1784,6 +1818,7 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
         }
         if state.starting && WinProbe.inventory_ready() != 0 {
             finish_inventory(mut state, probe_windows())
+            live_energy(mut state.energy, state.report, state.interval_ms)
             last_ns = std.sys.Clock.now()
             scene.invalidate()
         }
@@ -1816,7 +1851,7 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
         let elapsed = (std.num.max(before_poll, last_ns) - last_ns) / 1_000_000u64
         let remaining = state.interval_ms - std.num.min(state.interval_ms, elapsed)
         let wait = if state.starting || scene.wants_frame() { 16u64 } else if state.auto_refresh { remaining } else { 1000u64 }
-        if state.tab == 1 && (provider_action(state.provider_state) == 2 || state.provider_state == 4) {
+        if (state.tab == 1 || state.tab == 6) && (provider_action(state.provider_state) == 2 || state.provider_state == 4) {
             wait = std.num.min(wait, 500u64)
         }
         let alive = sh.poll_inputs_with(wait, mut slice, mut scene, mut state, text, draw_ui) { mut st, move msg, move sink =>
@@ -1847,6 +1882,8 @@ pub fn run_ui(opts: UiOptions) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.St
                 refresh_windows(mut state.report)
             }
             record_readings(mut state)
+            live_energy(mut state.energy, state.report, state.interval_ms)
+            if !state.auto_refresh { state.energy.connected = false }
             last_ns = now_ns
             scene.invalidate()
         }

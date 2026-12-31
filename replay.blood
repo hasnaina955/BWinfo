@@ -32,6 +32,15 @@ priv fn replay_sample(mut s: UiState, rows: Vec<str>, index: u64) -> bool {
     } else {
         record_readings(mut s)
     }
+    // Playback speed and the viewer's local meter must never affect a recording.
+    let reading = choose_power(s.report, s.energy.settings)
+    if (try std.time.parse_rfc3339(s.recorded_at)).ok() is .Some(t) && t.ns >= 0 {
+        energy_sample(mut s.energy, reading, t.ns.to_u64(), 15000000000, "")
+    } else {
+        s.energy.connected = false
+        energy_sample(mut s.energy, reading, 0, 0, "")
+        s.energy.connected = false
+    }
     if s.position == s.duration { s.auto_refresh = false }
     true
 }

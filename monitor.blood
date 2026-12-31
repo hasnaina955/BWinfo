@@ -122,7 +122,19 @@ priv fn monitor_output(report: HwReport, cfg: CliConfig, sample: u64, timestamp:
     }
 }
 
-priv fn run_monitor(cfg: CliConfig, move report: HwReport, windows: bool, plan: ProbePlan) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, WinProbe } {
+priv fn run_monitor(cfg: CliConfig, move report: HwReport, windows: bool, plan: ProbePlan) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, WinProbe } {
+    let energy = EnergyTracker {}
+    if cfg.mode == .Energy && cfg.root.is_empty() { configure_energy(mut energy) }
+    // Rate-based estimates need two OS counter readings, even in one-shot mode.
+    if cfg.mode == .Energy && cfg.root.is_empty() && !energy.meter && choose_power(report, energy.settings).source == 0 {
+        if windows {
+            refresh_windows_selected(mut report, windows_mask(plan))
+        } else {
+            let baseline = sample_selected(cfg.root, std.sys.Clock.now(), plan)
+            std.sys.Clock.sleep(std.time.millis(150))
+            refresh_selected(mut report, cfg.root, mut baseline, std.sys.Clock.now(), plan)
+        }
+    }
     let start_ns = std.sys.Clock.now()
     let previous: Option<LiveSample> = if cfg.count != 1 && !windows {
         .Some(sample_selected(cfg.root, start_ns, plan))
@@ -144,7 +156,12 @@ priv fn run_monitor(cfg: CliConfig, move report: HwReport, windows: bool, plan: 
 
         // --ndjson and --publish use the same compact report for this sample.
         let snapshot = if cfg.publish_path.is_empty() { "" } else { std.json.encode(report) }
-        let output = if cfg.mode == .Diff {
+        let output = if cfg.mode == .Energy {
+            live_energy(mut energy, report, cfg.interval_ms)
+            let reading = energy.current
+            let total = energy.session[reading.source]
+            "[$timestamp] ${power_source(reading.source)}   ${power_watts(reading.watts)}   Session ${tracked_energy(total)}\n"
+        } else if cfg.mode == .Diff {
             let .Some(raw) = (try std.sys.Fs.read_text(cfg.baseline_path)).ok() else {
                 return write_cli_error("unable to read ${cfg.baseline_path}")
             }

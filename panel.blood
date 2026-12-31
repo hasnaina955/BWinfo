@@ -14,7 +14,12 @@ priv fn panel_summary(s: UiState) -> str {
     if temp > -1000.0 { text = "$text   ${fmt_one_dec(temp)} °C" }
     let n = alert_count(s)
     if n > 0 { text = "$text   Alerts $n" }
-    text
+    let power = s.energy.current
+    if power.source == 0 { return "$text\r\nPower unavailable" }
+    let session = tracked_energy(s.energy.session[power.source])
+    let line = "${power_source(power.source)}  ${power_watts(power.watts)}    Session  $session"
+    if s.energy.saving { line = "$line    Total  ${tracked_energy(s.energy.lifetime[power.source])}" }
+    "$text\r\n$line"
 }
 
 priv fn panel_cell(mut out: std.bytes.Bytes, text: str) {
@@ -73,10 +78,13 @@ priv fn panel_body(s: UiState, inventory: bool, query: str) -> std.bytes.Bytes {
     out
 }
 
-priv fn run_windows_panel(mut state: UiState, hidden: bool) -> u8 needs { WinProbe, std.sys.Clock } {
+priv fn run_windows_panel(mut state: UiState, hidden: bool) -> u8 needs { WinProbe, std.sys.Clock, std.sys.Fs } {
     if WinProbe.panel_open(if hidden { 1u64 } else { 0u64 }) == 0 { return 2 }
     defer WinProbe.panel_close()
-    if !state.starting { record_readings(mut state) }
+    if !state.starting {
+        record_readings(mut state)
+        live_energy(mut state.energy, state.report, state.interval_ms)
+    }
     let inventory = false
     let query = ""
     let changed = true
@@ -96,6 +104,7 @@ priv fn run_windows_panel(mut state: UiState, hidden: bool) -> u8 needs { WinPro
         }
         if state.starting && WinProbe.inventory_ready() != 0 {
             finish_inventory(mut state, probe_windows())
+            live_energy(mut state.energy, state.report, state.interval_ms)
             last = std.sys.Clock.now()
             changed = true
         }
@@ -149,10 +158,13 @@ priv fn run_windows_panel(mut state: UiState, hidden: bool) -> u8 needs { WinPro
         if action == 3 {
             state.report = probe_windows()
             record_readings(mut state)
+            live_energy(mut state.energy, state.report, state.interval_ms)
+            if !state.auto_refresh { state.energy.connected = false }
             last = now
         } else if state.auto_refresh && now >= last && now - last >= state.interval_ms * 1000000 {
             refresh_windows(mut state.report)
             record_readings(mut state)
+            live_energy(mut state.energy, state.report, state.interval_ms)
             changed = true
             last = now
         }
